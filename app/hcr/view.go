@@ -1,4 +1,4 @@
-package dashboard
+package main
 
 import (
 	"fmt"
@@ -55,7 +55,7 @@ func pair(left, right string, width int) string {
 	return left + strings.Repeat(" ", space-ansi.StringWidth(left)) + right
 }
 
-func (m *Model) header() string {
+func (m *dashboard) header() string {
 	if m.showOutput {
 		row := m.rows[m.selected]
 		light, status := m.status(row)
@@ -76,11 +76,11 @@ func (m *Model) header() string {
 
 const cardHeight = 5
 
-func (m *Model) columns() int {
+func (m *dashboard) columns() int {
 	return max(1, min(len(m.rows), (m.width+1)/28))
 }
 
-func (m *Model) status(row runner.Row) (string, string) {
+func (m *dashboard) status(row runner.Row) (string, string) {
 	if !m.connected {
 		if m.listErr != nil {
 			return muted.Render("○"), warning.Render("Stale")
@@ -103,7 +103,7 @@ func (m *Model) status(row runner.Row) (string, string) {
 	return style.Render(light), style.Render(singleLine(row.Status))
 }
 
-func (m *Model) card(row runner.Row, width int, focused bool) [cardHeight]string {
+func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]string {
 	frame := border
 	label := strong
 	corner, edge, end := "╭", "─", "╮"
@@ -139,7 +139,7 @@ func (m *Model) card(row runner.Row, width int, focused bool) [cardHeight]string
 	}
 }
 
-func (m *Model) tabs() string {
+func (m *dashboard) tabs() string {
 	if m.width < 21 {
 		return accent.Render(scopeNames[m.scope]) + muted.Render("  Tab")
 	}
@@ -160,7 +160,7 @@ func (m *Model) tabs() string {
 	return tabs.String()
 }
 
-func (m *Model) projectTitle(group projectGroup, firstOther bool) string {
+func (m *dashboard) projectTitle(group projectGroup, firstOther bool) string {
 	name := singleLine(filepath.Base(group.root))
 	title := name + "  " + muted.Render(singleLine(group.root))
 	if group.root == m.service.Root() {
@@ -184,7 +184,7 @@ func (m *Model) projectTitle(group projectGroup, firstOther bool) string {
 	return pair(strong.Render(title), count, m.width)
 }
 
-func (m *Model) grid(height int) []string {
+func (m *dashboard) grid(height int) []string {
 	if len(m.rows) == 0 {
 		if !m.connected {
 			return nil
@@ -251,7 +251,7 @@ func (m *Model) grid(height int) []string {
 	return lines
 }
 
-func (m *Model) footer() []string {
+func (m *dashboard) footer() []string {
 	var lines []string
 	switch {
 	case m.listErr != nil:
@@ -328,7 +328,7 @@ func outputSummary(row runner.Row) string {
 	return style.Render(result)
 }
 
-func (m *Model) formatOutput() {
+func (m *dashboard) formatOutput() {
 	m.logs = nil
 	width := max(1, m.width)
 	for _, step := range m.steps {
@@ -371,11 +371,11 @@ func (m *Model) formatOutput() {
 	m.scroll = min(m.scroll, max(0, len(m.logs)-m.outputHeight()))
 }
 
-func (m *Model) outputHeight() int {
+func (m *dashboard) outputHeight() int {
 	return max(1, m.height-len(m.footer())-2)
 }
 
-func (m *Model) outputLines(height int) []string {
+func (m *dashboard) outputLines(height int) []string {
 	row := m.rows[m.selected]
 	mode := ""
 	if m.paused {
@@ -402,7 +402,7 @@ func (m *Model) outputLines(height int) []string {
 	return append(lines, m.logs[max(0, end-count):end]...)
 }
 
-func (m *Model) View() tea.View {
+func (m *dashboard) View() tea.View {
 	view := tea.View{AltScreen: true}
 	if m.width <= 0 || m.height <= 0 {
 		return view

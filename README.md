@@ -7,7 +7,7 @@ HCR runs [Task](https://taskfile.dev/) projects in your terminal by default. Use
 Build on Linux with Go 1.26.8 or newer. Foreground tasks need neither Core nor a separate `task` binary.
 
 ```sh
-go build -o .bin/hcr .
+go build -o .bin/hcr ./app/hcr
 export PATH="$PWD/.bin:$PATH"
 ```
 
@@ -119,6 +119,6 @@ git clone --branch hcr https://github.com/rhemvi/task.git task
 go work init . ./task
 ```
 
-The workspace uses `./task` directly, including uncommitted changes. The checkout and workspace files are ignored by Git. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build .` and `GOWORK=off task go:test` to check the pinned version before release.
+The workspace uses `./task` directly, including uncommitted changes. The checkout and workspace files are ignored by Git. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
 
 Run `task go:test` or the `go test` commands in `Taskfile.yml` to include the fork's integration tests. Build the standalone Task CLI with `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.

@@ -1,4 +1,4 @@
-package dashboard
+package main
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/rhemvi/hcr/business/runner"
 )
 
-type Service interface {
+type dashboardService interface {
 	Root() string
 	Commands() []runner.Row
 	List(context.Context) ([]runner.Row, error)
@@ -24,8 +24,8 @@ type Service interface {
 	Attach(context.Context, runner.Row, *os.File, io.Writer) error
 }
 
-type Model struct {
-	service       Service
+type dashboard struct {
+	service       dashboardService
 	ctx           context.Context
 	cancel        context.CancelFunc
 	socket        string
@@ -71,18 +71,18 @@ type output struct {
 
 type changed struct{ err error }
 
-func New(service Service, socket string) *Model {
+func newDashboard(service dashboardService, socket string) *dashboard {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Model{service: service, ctx: ctx, cancel: cancel, socket: socket}
+	m := &dashboard{service: service, ctx: ctx, cancel: cancel, socket: socket}
 	m.setRows(service.Commands())
 	return m
 }
 
-func (m *Model) Init() tea.Cmd {
+func (m *dashboard) Init() tea.Cmd {
 	return m.refresh()
 }
 
-func (m *Model) refresh() tea.Cmd {
+func (m *dashboard) refresh() tea.Cmd {
 	if m.listing || m.pending || m.ctx.Err() != nil {
 		return nil
 	}
@@ -95,7 +95,7 @@ func (m *Model) refresh() tea.Cmd {
 	}
 }
 
-func (m *Model) applyList(msg listed) tea.Cmd {
+func (m *dashboard) applyList(msg listed) tea.Cmd {
 	m.listing = false
 	if msg.generation != m.generation {
 		return m.refresh()
@@ -113,21 +113,21 @@ func (m *Model) applyList(msg listed) tea.Cmd {
 	return tea.Batch(next, m.readOutput())
 }
 
-func (m *Model) stopRead() {
+func (m *dashboard) stopRead() {
 	if m.cancelRead != nil {
 		m.cancelRead()
 		m.cancelRead = nil
 	}
 }
 
-func (m *Model) resetLogs() {
+func (m *dashboard) resetLogs() {
 	m.steps, m.logs = nil, nil
 	m.scroll = 0
 	m.paused, m.complete = false, false
 	m.stopRead()
 }
 
-func (m *Model) readOutput() tea.Cmd {
+func (m *dashboard) readOutput() tea.Cmd {
 	if !m.showOutput || !m.connected || m.cancelRead != nil || m.syncing || m.paused || m.complete {
 		return nil
 	}
@@ -143,7 +143,7 @@ func (m *Model) readOutput() tea.Cmd {
 	}
 }
 
-func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -183,7 +183,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) key(key string) tea.Cmd {
+func (m *dashboard) key(key string) tea.Cmd {
 	switch key {
 	case "q", "ctrl+c":
 		m.cancel()
@@ -256,11 +256,11 @@ func (m *Model) key(key string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) canDown() bool {
+func (m *dashboard) canDown() bool {
 	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].root == m.service.Root()
 }
 
-func (m *Model) action(key string) tea.Cmd {
+func (m *dashboard) action(key string) tea.Cmd {
 	if !m.connected || m.syncing {
 		return nil
 	}
@@ -290,7 +290,7 @@ func (m *Model) action(key string) tea.Cmd {
 
 type attachment struct {
 	ctx     context.Context
-	service Service
+	service dashboardService
 	row     runner.Row
 	input   *os.File
 	output  io.Writer

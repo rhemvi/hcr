@@ -1,4 +1,4 @@
-package cli
+package main
 
 import (
 	"bufio"
@@ -14,7 +14,6 @@ import (
 	"github.com/go-task/task/v3"
 	"github.com/go-task/task/v3/args"
 	taskcli "github.com/go-task/task/v3/cli"
-	"github.com/rhemvi/hcr/app/dashboard"
 	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/business/runner"
 	"github.com/rhemvi/hcr/foundation/core"
@@ -55,7 +54,7 @@ func parse(argv []string, out io.Writer) (options, error) {
 	return o, err
 }
 
-func Run(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
+func runCLI(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
 	o, err := parse(argv, os.Stdout)
 	if err != nil {
 		return err
@@ -108,7 +107,7 @@ func Run(ctx context.Context, argv []string, connect func() (core.Client, error)
 		return lifecycle(ctx, service, in.Args, os.Stdin, os.Stdout)
 	}
 	if openDashboard {
-		_, err := tea.NewProgram(dashboard.New(service, client.Socket), tea.WithContext(ctx)).Run()
+		_, err := tea.NewProgram(newDashboard(service, client.Socket), tea.WithContext(ctx)).Run()
 		return err
 	}
 	if !in.Status {

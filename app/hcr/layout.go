@@ -1,4 +1,4 @@
-package dashboard
+package main
 
 import (
 	"cmp"
@@ -29,7 +29,7 @@ type cardBand struct {
 }
 
 // Keep Taskfile order within a project, including local tasks discovered through Core.
-func (m *Model) setRows(rows []runner.Row) {
+func (m *dashboard) setRows(rows []runner.Row) {
 	root := m.service.Root()
 	compare := func(a, b runner.Row) int {
 		if a.Root == b.Root {
@@ -50,7 +50,7 @@ func (m *Model) setRows(rows []runner.Row) {
 	m.filter(false)
 }
 
-func (m *Model) filter(switched bool) {
+func (m *dashboard) filter(switched bool) {
 	var previous runner.Row
 	if len(m.rows) != 0 {
 		previous = m.rows[m.selected]
@@ -112,7 +112,7 @@ func (m *Model) filter(switched bool) {
 	m.layout()
 }
 
-func (m *Model) layout() {
+func (m *dashboard) layout() {
 	m.bands = m.bands[:0]
 	cols := m.columns()
 	for i, group := range m.groups {
@@ -122,11 +122,11 @@ func (m *Model) layout() {
 	}
 }
 
-func (m *Model) selectedBand() int {
+func (m *dashboard) selectedBand() int {
 	return sort.Search(len(m.bands), func(i int) bool { return m.bands[i].end > m.selected })
 }
 
-func (m *Model) move(dx, dy int) {
+func (m *dashboard) move(dx, dy int) {
 	i := m.selectedBand()
 	if i+dy < 0 || i+dy >= len(m.bands) {
 		return

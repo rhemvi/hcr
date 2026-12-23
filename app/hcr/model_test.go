@@ -1,4 +1,4 @@
-package dashboard
+package main
 
 import (
 	"bytes"
@@ -87,8 +87,8 @@ func (s *tasks) Attach(ctx context.Context, row runner.Row, input *os.File, outp
 	return s.record(ctx, "attach", row)
 }
 
-func setup(s *tasks) *Model {
-	m := New(s, "/tmp/missing.sock")
+func setup(s *tasks) *dashboard {
+	m := newDashboard(s, "/tmp/missing.sock")
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 17})
 	m.Update(m.Init()())
 	return m
@@ -96,7 +96,7 @@ func setup(s *tasks) *Model {
 
 func TestCardNavigationAndOwnedStop(t *testing.T) {
 	s := &tasks{commands: []runner.Row{web}, rows: []runner.Row{web, api, elsewhere}}
-	m := New(s, "socket")
+	m := newDashboard(s, "socket")
 	for _, key := range []string{"s", "R", "d", "a"} {
 		if m.key(key) != nil {
 			t.Fatalf("accepted %s before first list", key)
@@ -365,12 +365,12 @@ func TestWaitingAndTaskStates(t *testing.T) {
 	}
 }
 
-type attachSession struct{ *Model }
+type attachSession struct{ *dashboard }
 
 func (m attachSession) Init() tea.Cmd { return m.key("a") }
 
 func (m attachSession) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	_, cmd := m.Model.Update(msg)
+	_, cmd := m.dashboard.Update(msg)
 	if _, ok := msg.(listed); ok {
 		return m, m.key("q")
 	}

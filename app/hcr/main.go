@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/rhemvi/hcr/app/cli"
 	"github.com/rhemvi/hcr/business/runner"
 	"github.com/rhemvi/hcr/foundation/core"
 	"mvdan.cc/sh/v3/interp"
@@ -42,7 +41,7 @@ func run() error {
 		}
 		return runner.Coordinate(ctx, client, binary)
 	}
-	return cli.Run(ctx, os.Args[1:], coreClient, binary)
+	return runCLI(ctx, os.Args[1:], coreClient, binary)
 }
 
 func coreClient() (core.Client, error) {

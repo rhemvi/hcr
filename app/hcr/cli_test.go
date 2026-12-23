@@ -1,4 +1,4 @@
-package cli
+package main
 
 import (
 	"context"
@@ -48,7 +48,7 @@ tasks:
 	defer cancel()
 	run := func(args ...string) error {
 		t.Helper()
-		return Run(ctx, append([]string{"-d", dir}, args...), func() (core.Client, error) {
+		return runCLI(ctx, append([]string{"-d", dir}, args...), func() (core.Client, error) {
 			t.Fatal("foreground execution requested Core")
 			return core.Client{}, nil
 		}, "")

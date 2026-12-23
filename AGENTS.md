@@ -2,7 +2,7 @@
 
 ## Architecture
 
-- Root `main.go` wires the application. `app/` is the outer layer. It handles terminal input, asynchronous work and rendering. It may import `business/` and `foundation/`. Keep domain rules out of the UI.
+- `app/hcr/main.go` wires the application. `app/` is the outer layer. It handles terminal input, asynchronous work and rendering. It may import `business/` and `foundation/`. Keep domain rules out of the UI.
 - `business/` holds domain types, rules, and use cases, organized by domain and independent of Bubble Tea and startup. It may import `foundation/`, never `app/`.
 - `foundation/` holds reusable infrastructure such as the local Herdr Core transport. It must not import `app/` or `business/` or contain domain rules.
 - Keep SQL assets in `sql/` outside the Go onion.
