@@ -1,2 +1,5 @@
 /.bin/
 /hcr
+/task/
+/go.work
+/go.work.sum

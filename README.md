@@ -110,4 +110,15 @@ Core owns the PTYs and output. HCR reads each terminal's screen and up to 100 li
 
 ## Development
 
-`third_party/task` is the local fork of [Task v3.55.0](https://github.com/go-task/task/tree/v3.55.0) (MIT, see `third_party/task/LICENSE`). It includes the shared `cli` package, native `cmd/task` entry point, execution hooks and `ready` support. The root Go module uses a local replacement. Run `task go:test` or the two `go test` commands in `Taskfile.yml` to include the fork's tests. Build the standalone Task CLI with `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.
+HCR imports `github.com/go-task/task/v3`. The `replace` directive in `go.mod` pins a commit from the [Task fork's `hcr` branch](https://github.com/rhemvi/task/tree/hcr) for the shared CLI, execution hooks and `ready` support. A normal build downloads the pinned version automatically.
+
+To work on both repositories, run these commands once from the HCR root:
+
+```sh
+git clone --branch hcr https://github.com/rhemvi/task.git task
+go work init . ./task
+```
+
+The workspace uses `./task` directly, including uncommitted changes. The checkout and workspace files are ignored by Git. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build .` and `GOWORK=off task go:test` to check the pinned version before release.
+
+Run `task go:test` or the `go test` commands in `Taskfile.yml` to include the fork's integration tests. Build the standalone Task CLI with `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.

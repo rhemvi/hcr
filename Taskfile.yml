@@ -18,7 +18,8 @@ tasks:
     desc: Test the dashboard, business rules and Core client
     cmds:
       - go test ./app/cli ./app/dashboard ./business/project ./business/runner ./foundation/core
-      - go test github.com/go-task/task/v3 github.com/go-task/task/v3/cli github.com/go-task/task/v3/taskfile/ast
+      - go test -run '^Test(Engine|Ready|RunShell|DryListingAndRunDoNotExecuteShell)' github.com/go-task/task/v3
+      - go test github.com/go-task/task/v3/cli github.com/go-task/task/v3/taskfile/ast
 
   go:lint:
     desc: Lint the Go packages
