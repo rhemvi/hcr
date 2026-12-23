@@ -42,6 +42,8 @@ func (e *Executor) watchTasks(parent context.Context, calls ...*Call) error {
 		parent, stop = signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 	}
+	parent, fail := context.WithCancelCause(parent)
+	defer fail(nil)
 	var running sync.WaitGroup
 	start := func(ctx context.Context) context.CancelFunc {
 		ctx, cancel := context.WithCancel(ctx)
@@ -52,6 +54,8 @@ func (e *Executor) watchTasks(parent context.Context, calls ...*Call) error {
 				err := e.RunTask(ctx, &call)
 				if err == nil {
 					e.Logger.Errf(logger.Green, "task: task \"%s\" finished running\n", call.Task)
+				} else if _, requiresEngine := errors.AsType[*ReadinessRequiresEngineError](err); requiresEngine {
+					fail(err)
 				} else if !isContextError(err) {
 					e.Logger.Errf(logger.Red, "%v\n", err)
 				}
@@ -94,7 +98,7 @@ func (e *Executor) watchTasks(parent context.Context, calls ...*Call) error {
 	for {
 		select {
 		case <-parent.Done():
-			return parent.Err()
+			return context.Cause(parent)
 		case <-refresh.C:
 			if err := e.registerWatchedDirs(parent, broker, calls...); err != nil {
 				e.Logger.Errf(logger.Red, "%v\n", err)

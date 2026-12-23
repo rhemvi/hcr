@@ -1,16 +1,17 @@
 # HCR
 
-HCR runs [Task](https://taskfile.dev/) projects in [Herdr Core](https://github.com/herdrdev/herdr-core) terminals. Open `hcr` anywhere to monitor running tasks across projects in the connected local Core session. Closing the dashboard does not stop applications or startup sequences.
+HCR runs [Task](https://taskfile.dev/) projects in your terminal by default. Use `--detach` or start a task from the dashboard to run it in [Herdr Core](https://github.com/herdrdev/herdr-core). Open `hcr` anywhere to monitor managed tasks across projects in the same local Core session.
 
 ## Install
 
-Build on Linux with Go 1.26.8 or newer. Start Core separately (tested with `hc` 0.1.23).
+Build on Linux with Go 1.26.8 or newer. Foreground tasks need neither Core nor a separate `task` binary.
 
 ```sh
 go build -o .bin/hcr .
 export PATH="$PWD/.bin:$PATH"
-hc server start
 ```
+
+For the dashboard and managed execution, start Core separately with `hc server start` (tested with `hc` 0.1.23).
 
 Keep the executable at that path while running detached workflows. HCR uses Core's private Unix socket, not an HTTP server or `hc` subprocess. `HC_SOCKET` overrides Core's `config.toml` socket setting; otherwise HCR uses the session socket (`HC_SESSION`, default `default`). Socket access permits execution as the Core account. Use only trusted Taskfiles.
 
@@ -22,6 +23,11 @@ Use `Taskfile.yml` in the current directory. No separate HCR config or required 
 version: '3'
 
 tasks:
+  build:
+    desc: Build the API
+    cmds:
+      - go build -o .bin/api ./app/api
+
   database:
     desc: Start the local database
     cmds:
@@ -38,9 +44,8 @@ tasks:
 
   backend:
     desc: Serve the API
-    deps: [migrate]
+    deps: [build, migrate]
     cmds:
-      - go build -o .bin/api ./app/api
       - ./.bin/api
 ```
 
@@ -48,7 +53,7 @@ tasks:
 hcr --list                 # Show described tasks using Task's colors and formatting
 hcr --list-all             # Discover public tasks
 hcr --dry backend          # Inspect without running commands
-hcr backend                # Follow the execution
+hcr build                  # Run in this terminal
 hcr backend --detach       # Submit and return; observe with hcr
 hcr ls                     # List active tasks globally
 hcr attach backend         # Interact with a local task (Ctrl+] detaches)
@@ -59,15 +64,19 @@ hcr down                   # Cancel pending work and stop this project
 hcr kill-all               # Preview and confirm across HCR projects
 ```
 
-Use `hcr run down` to invoke a Taskfile task whose name collides with an HCR command. `hcr up` is an ordinary task invocation, not a built-in shortcut. `-d` selects a project directory; `--detach` does not change dependency semantics. See `hcr --help` for supported flags. HCR looks only in the selected directory, never in its ancestors. You don't need a Taskfile to view or stop running tasks.
+Foreground tasks use your shell's environment, input and output. They don't appear as runs in `hcr ls` or the dashboard, and HCR's stop and restart commands don't control them. `hcr --watch build` and `hcr --status build` also run locally. Managed tasks keep running when you close the dashboard.
+
+Use `hcr run down` to invoke a Taskfile task whose name collides with an HCR command. `hcr up` is an ordinary task invocation, not a built-in shortcut. `-d` selects a project directory. See `hcr --help` for supported flags. HCR looks only in the selected directory, never in its ancestors. You don't need a Taskfile to view or stop managed tasks.
 
 HCR uses Task's CLI flags, `.taskrc.yml` and `TASK_*` settings. Task names appear in green on a color terminal. Use `hcr --list --color=false` to turn colors off or `--color=true` to force them in a pipe. As in Task v3.55.0, a nonempty `NO_COLOR` disables color even with `--color=true`. Otherwise the flag takes precedence over `TASK_COLOR`, then `.taskrc.yml`, then `FORCE_COLOR` or `CI=true` and terminal detection.
 
-Listing, summaries, completion and dry runs need no Core connection. These inspections skip shell expressions and remote downloads, so `--list --json` omits status checks. Use `hcr --status TASK` to run a freshness check in Core. `hcr --completion bash` generates completions for HCR; `hcr --init` creates a Taskfile.
+Listing, summaries, completion and dry runs need no Core connection. These inspections skip shell expressions and remote downloads, so `--list --json` omits status checks. `hcr --completion bash` generates completions for HCR; `hcr --init` creates a Taskfile.
 
 ## Readiness
 
-Without `ready`, dependents wait for successful completion. Independent dependencies can run concurrently; commands in `cmds` run in order. With `ready`, the final executable command releases dependents while still running once its probe succeeds. `ready` is an HCR extension; use HCR to run Taskfiles that rely on it.
+`ready` requires managed execution, even when it appears on a dependency. In the example above, `hcr backend` reports that `database` requires managed execution. Use `hcr backend --detach` or start `backend` from the dashboard. HCR never switches a foreground task to Core automatically.
+
+Without `ready`, dependents wait for successful completion. Independent dependencies can run concurrently; commands in `cmds` run in order. With `ready`, the final executable command releases dependents while still running once its probe succeeds.
 
 Choose one strategy:
 

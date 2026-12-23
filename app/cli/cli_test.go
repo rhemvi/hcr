@@ -1,10 +1,83 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/rhemvi/hcr/foundation/core"
+	"mvdan.cc/sh/v3/interp"
 )
+
+func TestNativeTasks(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HCR_NATIVE_VALUE", "from caller")
+	file := `version: '3'
+tasks:
+  build:
+    cmds: ['echo "$HCR_NATIVE_VALUE" > result']
+  down:
+    deps: [build]
+    cmds: ['echo {{.CLI_ARGS}} >> result']
+  status:
+    status: ['test -s result']
+    cmds: ['exit 1']
+  failure: {cmd: 'exit 7'}
+  database:
+    aliases: [db]
+    ready: {started: true}
+    cmds: ['touch unexpected']
+  migrate: {deps: [db], cmd: 'touch unexpected'}
+  backend: {deps: [migrate], cmd: 'touch unexpected'}
+  stack:
+    cmds:
+      - touch unexpected
+      - task: backend
+  dynamic: {deps: ['{{.SERVICE}}'], cmd: 'touch unexpected'}
+`
+	if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(file), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) error {
+		t.Helper()
+		return Run(ctx, append([]string{"-d", dir}, args...), func() (core.Client, error) {
+			t.Fatal("foreground execution requested Core")
+			return core.Client{}, nil
+		}, "")
+	}
+	if err := run("run", "down", "--", "two words"); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := os.ReadFile(filepath.Join(dir, "result")); err != nil || string(text) != "from caller\ntwo words\n" {
+		t.Fatalf("local dependency and arguments: %q, %v", text, err)
+	}
+	if err := run("--status", "status"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("--exit-code", "failure"); !errors.Is(err, interp.ExitStatus(7)) {
+		t.Fatalf("exit status: %v", err)
+	}
+	if err := run("--dry", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"database"}, {"backend"}, {"stack"}, {"backend", "--watch"}, {"dynamic", "SERVICE=db"}} {
+		err := run(args...)
+		if err == nil || !strings.Contains(err.Error(), "database") || !strings.Contains(err.Error(), "hcr "+args[0]+" --detach") {
+			t.Fatalf("%v: missing managed execution hint: %v", args, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unexpected")); !os.IsNotExist(err) {
+		t.Fatalf("readiness graph ran locally: %v", err)
+	}
+}
 
 func TestDetachedInvocation(t *testing.T) {
 	o, err := parse([]string{"backend", "--detach", "-d", "/tmp/project with spaces", "NAME=test", "--", "--flag", "two words"}, io.Discard)

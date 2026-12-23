@@ -11,20 +11,22 @@ import (
 	"text/tabwriter"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/go-task/task/v3"
+	"github.com/go-task/task/v3/args"
 	taskcli "github.com/go-task/task/v3/cli"
 	"github.com/rhemvi/hcr/app/dashboard"
 	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/business/runner"
 	"github.com/rhemvi/hcr/foundation/core"
 	"github.com/spf13/pflag"
-	"golang.org/x/term"
 	"mvdan.cc/sh/v3/interp"
 )
 
 const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
 
   hcr                     Open the dashboard in any directory
-  hcr TASK [--detach]     Run Taskfile targets through Herdr Core
+  hcr TASK                Run in this terminal without Herdr Core
+  hcr TASK --detach       Submit to Herdr Core, including readiness checks
   hcr run TASK            Run a task named like an HCR command
   hcr ls                  Show active tasks across local projects
   hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
@@ -71,41 +73,41 @@ func Run(ctx context.Context, argv []string, connect func() (core.Client, error)
 		}
 	}
 	if in.IsInspection() {
-		err := in.Run(ctx, taskcli.Options{ProgramName: "hcr", Usage: usage, SafeInspection: true})
-		if err != nil {
-			return interp.ExitStatus(in.Report(err))
-		}
-		return nil
+		return runLocal(ctx, in, explicit)
 	}
 	if len(in.Args) == 0 && o.detach {
 		return errors.New("usage: hcr TASK --detach")
+	}
+	action := ""
+	if !explicit && !in.Status && len(in.Args) > 0 {
+		switch in.Args[0] {
+		case "ls", "down", "kill-all", "attach", "kill", "restart":
+			action = in.Args[0]
+		}
+	}
+	openDashboard := len(in.Args) == 0 && !in.Status && !in.Watch
+	if !o.detach && !openDashboard && action == "" {
+		return runLocal(ctx, in, explicit)
 	}
 	client, err := connect()
 	if err != nil {
 		return err
 	}
-	if !explicit && !in.Status && len(in.Args) > 0 {
-		switch in.Args[0] {
-		case "ls", "down", "kill-all", "attach", "kill", "restart":
-			if in.Args[0] == "restart" {
-				if err := p.ReadStdin(os.Stdin); err != nil {
-					return err
-				}
-				if err := p.Discover(); err != nil {
-					return err
-				}
-			}
-			return lifecycle(ctx, runner.New(p, client, binary), in.Args, os.Stdin, os.Stdout)
+	if action == "" || action == "restart" {
+		if err := p.ReadStdin(os.Stdin); err != nil {
+			return err
 		}
 	}
-	if err := p.ReadStdin(os.Stdin); err != nil {
-		return err
-	}
-	if len(in.Args) == 0 && !in.Status && !in.Watch {
+	if openDashboard || action == "restart" {
 		if err := p.Discover(); err != nil {
 			return err
 		}
-		service := runner.New(p, client, binary)
+	}
+	service := runner.New(p, client, binary)
+	if action != "" {
+		return lifecycle(ctx, service, in.Args, os.Stdin, os.Stdout)
+	}
+	if openDashboard {
 		_, err := tea.NewProgram(dashboard.New(service, client.Socket), tea.WithContext(ctx)).Run()
 		return err
 	}
@@ -118,20 +120,39 @@ func Run(ctx context.Context, argv []string, connect func() (core.Client, error)
 			return interp.ExitStatus(in.Report(err))
 		}
 	}
-	service := runner.New(p, client, binary)
 	t, err := service.Launch(ctx, in.Args)
 	if err != nil {
 		return err
 	}
-	if o.detach {
-		fmt.Printf("Submitted orchestration %s (%s)\n", t.Name, t.Address)
+	fmt.Printf("Submitted orchestration %s (%s)\n", t.Name, t.Address)
+	return nil
+}
+
+func runLocal(ctx context.Context, in *taskcli.Invocation, explicit bool) error {
+	err := in.Run(ctx, taskcli.Options{ProgramName: "hcr", Usage: usage, SafeInspection: true})
+	if err == nil {
 		return nil
 	}
-	var input *os.File
-	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
-		input = os.Stdin
+	if ready, ok := errors.AsType[*task.ReadinessRequiresEngineError](err); ok {
+		names := make([]string, 0, len(in.Args))
+		for _, arg := range in.Args {
+			if !strings.Contains(arg, "=") {
+				names = append(names, arg)
+			}
+		}
+		if len(names) == 0 {
+			names = append(names, "default")
+		}
+		targets, err := args.ToQuotedString(names)
+		if err != nil {
+			return err
+		}
+		if explicit {
+			targets = "run " + targets
+		}
+		return fmt.Errorf("task: %q declares ready and requires managed execution. Run `hcr %s --detach` or start it from the dashboard", ready.Task, targets)
 	}
-	return service.Follow(ctx, t, input, os.Stdout)
+	return interp.ExitStatus(in.Report(err))
 }
 
 func lifecycle(ctx context.Context, s *runner.Service, args []string, input *os.File, out io.Writer) error {

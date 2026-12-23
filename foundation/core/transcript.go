@@ -13,22 +13,34 @@ type transcript struct {
 	text   bytes.Buffer
 }
 
-// Transcript removes terminal modes and translates replayed screen rows for non-interactive viewers.
+// Transcript translates observed terminal output into text without applying terminal modes.
 func Transcript(out io.Writer) io.Writer {
 	s := &transcript{out: out, parser: ansi.NewParser()}
 	line := false
+	row := 1
+	newline := func() {
+		s.text.WriteByte('\n')
+		line = false
+		row++
+	}
 	s.parser.SetHandler(ansi.Handler{
 		Print: func(r rune) { s.text.WriteRune(r); line = true },
 		Execute: func(b byte) {
-			if b == '\n' || b == '\t' {
+			switch b {
+			case '\n':
+				newline()
+			case '\t':
 				s.text.WriteByte(b)
-				line = b != '\n'
+				line = true
 			}
 		},
 		HandleCsi: func(cmd ansi.Cmd, params ansi.Params) {
-			if line && cmd == 'H' {
-				s.text.WriteByte('\n')
-				line = false
+			if cmd == 'H' {
+				first, _, _ := params.Param(0, 1)
+				if line && first != row {
+					newline()
+				}
+				row = first
 			}
 		},
 	})

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -26,7 +25,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		if err != nil {
 			return err
 		}
-		return e.follow(ctx, t, nil, cmd.Stdout)
+		return e.follow(ctx, t, cmd.Stdout)
 	}
 	term, err := e.spawn(ctx, cmd, application)
 	if rpc, ok := errors.AsType[*core.RPCError](err); ok && rpc.Kind == "name_taken" {
@@ -46,11 +45,6 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		e.update(cmd.Task, progress{State: "Starting", Address: term.Address, Detail: "Checking readiness"})
 		err = e.awaitReady(ctx, term, cmd)
 		if err == nil {
-			if cmd.Direct {
-				e.mu.Lock()
-				e.doc.Foreground = term.Address
-				e.mu.Unlock()
-			}
 			e.update(cmd.Task, progress{State: "Ready", Address: term.Address})
 			return nil
 		}
@@ -65,11 +59,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		return err
 	}
 	e.update(cmd.Task, progress{State: "Running", Address: term.Address})
-	var input *os.File
-	if cmd.Interactive {
-		input = os.Stdin
-	}
-	err = e.follow(ctx, term, input, cmd.Stdout)
+	err = e.follow(ctx, term, cmd.Stdout)
 	if ctx.Err() != nil && created {
 		return errors.Join(ctx.Err(), e.cleanup(term.Address))
 	}
@@ -92,87 +82,38 @@ func exitError(t core.Terminal) error {
 	return fmt.Errorf("terminal %s ended: %s", t.Address, t.Reason)
 }
 
-func (s *Service) wait(ctx context.Context, t core.Terminal) (core.Terminal, error) {
+func (e *engine) wait(ctx context.Context, t core.Terminal) error {
 	for t.State == "live" {
 		select {
 		case <-ctx.Done():
-			return t, ctx.Err()
+			return ctx.Err()
 		case <-time.After(75 * time.Millisecond):
 		}
 		var err error
-		t, err = s.client.Get(ctx, t.Address)
-		if err != nil {
-			return t, err
-		}
-	}
-	return t, exitError(t)
-}
-
-// Follow detaches the viewer without cancelling work unless the caller explicitly interrupts execution.
-func (s *Service) Follow(ctx context.Context, t core.Terminal, input *os.File, out io.Writer) error {
-	err := s.follow(ctx, t, input, out)
-	if err == nil {
-		var doc snapshot
-		if _, err = s.client.DocGet(ctx, t.Name, &doc); err == nil && doc.Done && doc.Foreground != "" {
-			var service core.Terminal
-			service, err = s.client.Get(ctx, doc.Foreground)
-			if err == nil {
-				if !owned(service) || service.Address != doc.Foreground || service.Labels[rootLabel] != s.Root() {
-					return fmt.Errorf("invalid foreground terminal %q", doc.Foreground)
-				}
-				err = s.follow(ctx, service, input, out)
-			}
-		}
-	}
-	if ctx.Err() != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		return errors.Join(ctx.Err(), s.Shutdown(cleanup, Shutdown{coordinators: []core.Terminal{t}}))
-	}
-	return err
-}
-
-func (s *Service) follow(ctx context.Context, t core.Terminal, input *os.File, out io.Writer) error {
-	if t.State == "live" {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-		var err error
-		t, err = s.client.Get(ctx, t.Address)
+		t, err = e.client.Get(ctx, t.Address)
 		if err != nil {
 			return err
 		}
 	}
+	return exitError(t)
+}
+
+// The coordinator observes output; only explicit attachments take interactive control.
+func (e *engine) follow(ctx context.Context, t core.Terminal, out io.Writer) error {
 	if t.State == "live" {
-		if input == nil {
-			out = core.Transcript(out)
-		}
-		err := s.client.Attach(ctx, t.Address, input, out)
+		err := e.client.Attach(ctx, t.Address, nil, core.Transcript(out))
 		if err == nil {
-			if input != nil {
-				current, getErr := s.client.Get(ctx, t.Address)
-				if getErr != nil {
-					return getErr
-				}
-				if current.State == "live" {
-					return nil
-				}
-				return exitError(current)
-			}
-			_, err = s.wait(ctx, t)
-			return err
+			return e.wait(ctx, t)
 		}
 		if rpc, ok := errors.AsType[*core.RPCError](err); !ok || rpc.Kind != "finished" {
 			return err
 		}
-		t, err = s.client.Get(ctx, t.Address)
+		t, err = e.client.Get(ctx, t.Address)
 		if err != nil {
 			return err
 		}
 	}
-	text, err := s.client.Read(ctx, t.Address)
+	text, err := e.client.Read(ctx, t.Address)
 	if err != nil {
 		return err
 	}
@@ -189,7 +130,7 @@ func (e *engine) awaitReady(parent context.Context, t core.Terminal, cmd task.Co
 	defer cancel()
 	ended := make(chan error, 1)
 	go func() {
-		_, err := e.wait(ctx, t)
+		err := e.wait(ctx, t)
 		if err == nil {
 			err = errors.New("process exited before readiness")
 		}
@@ -253,7 +194,7 @@ func (e *engine) check(ctx context.Context, address string, cmd task.Command) (b
 		if err != nil {
 			return false, err
 		}
-		_, err = e.wait(ctx, t)
+		err = e.wait(ctx, t)
 		if ctx.Err() != nil {
 			return false, errors.Join(ctx.Err(), e.cleanup(t.Address))
 		}

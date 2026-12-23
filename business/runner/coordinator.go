@@ -27,10 +27,9 @@ type request struct {
 }
 
 type snapshot struct {
-	Tasks      map[string]progress `json:"tasks"`
-	Done       bool                `json:"done,omitempty"`
-	Cancel     bool                `json:"cancel,omitempty"`
-	Foreground string              `json:"foreground,omitempty"`
+	Tasks  map[string]progress `json:"tasks"`
+	Done   bool                `json:"done,omitempty"`
+	Cancel bool                `json:"cancel,omitempty"`
 }
 
 type progress struct {

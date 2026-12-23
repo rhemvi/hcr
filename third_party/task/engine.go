@@ -2,7 +2,9 @@ package task
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/go-task/task/v3/internal/execext"
 	"github.com/go-task/task/v3/taskfile/ast"
@@ -24,8 +26,56 @@ type Command struct {
 	Ready               *ast.Ready
 	Final               bool
 	Deferred            bool
-	Direct              bool
 	Interactive         bool
+}
+
+type ReadinessRequiresEngineError struct {
+	Task string
+}
+
+func (err *ReadinessRequiresEngineError) Error() string {
+	return fmt.Sprintf("task: %q: ready requires an execution engine", err.Task)
+}
+
+// Reject static readiness dependencies before starting any parallel work.
+// Templated calls are checked in RunTask once their names are resolved.
+func (e *Executor) checkNativeTargets(calls []*Call) error {
+	seen := make(map[*ast.Task]bool)
+	var visit func(string) error
+	visit = func(name string) error {
+		if name == "" || strings.Contains(name, "{{") {
+			return nil
+		}
+		matches, err := e.FindMatchingTasks(&Call{Task: name})
+		if err != nil || len(matches) == 0 {
+			return err
+		}
+		t := matches[0].Task
+		if seen[t] || !shouldRunOnCurrentPlatform(t.Platforms) {
+			return nil
+		}
+		seen[t] = true
+		if t.Ready != nil {
+			return &ReadinessRequiresEngineError{Task: t.Task}
+		}
+		for _, dep := range t.Deps {
+			if err := visit(dep.Task); err != nil {
+				return err
+			}
+		}
+		for _, cmd := range t.Cmds {
+			if err := visit(cmd.Task); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, call := range calls {
+		if err := visit(call.Task); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func RunShell(ctx context.Context, cmd Command, stdin io.Reader) error {

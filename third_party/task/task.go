@@ -61,6 +61,17 @@ func (e *Executor) Run(ctx context.Context, calls ...*Call) error {
 		return nil
 	}
 
+	if e.Engine == nil && !e.Dry {
+		for t := range e.Taskfile.Tasks.Values(nil) {
+			if t.Ready != nil {
+				if err := e.checkNativeTargets(calls); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+
 	// Prompt for all required vars from deps upfront (parallel execution)
 	if err := e.promptDepsVars(ctx, calls); err != nil {
 		return err
@@ -151,6 +162,10 @@ func (e *Executor) RunTask(ctx context.Context, call *Call) (result error) {
 		return nil
 	}
 
+	if t.Ready != nil && e.Engine == nil && !e.Dry {
+		return &ReadinessRequiresEngineError{Task: t.FullName}
+	}
+
 	// Check required vars early (before template compilation) if we can't prompt.
 	// This gives a clear "missing required variables" error instead of a template error.
 	if !e.canPrompt() {
@@ -163,9 +178,6 @@ func (e *Executor) RunTask(ctx context.Context, call *Call) (result error) {
 		t, err = e.compiledTask(ctx, call, true)
 		if err != nil {
 			return err
-		}
-		if t.Ready != nil && e.Engine == nil {
-			return fmt.Errorf("task: %q: ready requires an execution engine", t.FullName)
 		}
 	}
 
@@ -483,7 +495,6 @@ func (e *Executor) runCommand(ctx context.Context, t *ast.Task, call *Call, i in
 			Coreutils:   string(e.coreutils),
 			Final:       final,
 			Deferred:    cmd.Defer,
-			Direct:      !call.Indirect,
 			Interactive: t.Interactive,
 		}
 		if final {
