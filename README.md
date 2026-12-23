@@ -1,6 +1,8 @@
 # HCR
 
-HCR is a terminal dashboard for persistent [Taskfile](https://taskfile.dev/docs/guide) commands. Start a dev server in one project, switch to another, and open `hcr` from any directory to see what’s running. You can read logs, attach to a terminal, or stop a task without going back to the directory where you started it.
+**Multiple projects. Persistent tasks. One dashboard.**
+
+Run and manage development tasks across repositories, directories, and Git worktrees. Close your terminal, switch projects, or start a new session — your tasks keep running and remain accessible from anywhere.
 
 > [!IMPORTANT]
 > **HCR is under heavy development.** Commands and behavior may change between [nightly builds](https://github.com/rhemvi/hcr/releases/tag/nightly). We’ll publish the first versioned release once HCR stabilizes.
