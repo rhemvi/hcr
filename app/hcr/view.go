@@ -13,12 +13,14 @@ import (
 )
 
 var (
-	accent  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
-	muted   = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	good    = lipgloss.NewStyle().Foreground(lipgloss.Color("78"))
-	warning = lipgloss.NewStyle().Foreground(lipgloss.Color("215"))
-	strong  = lipgloss.NewStyle().Bold(true)
-	border  = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	accent   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81"))
+	muted    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	good     = lipgloss.NewStyle().Foreground(lipgloss.Color("78"))
+	warning  = lipgloss.NewStyle().Foreground(lipgloss.Color("215"))
+	changing = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
+	failed   = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	strong   = lipgloss.NewStyle().Bold(true)
+	border   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 )
 
 func clean(text string) string {
@@ -58,7 +60,7 @@ func pair(left, right string, width int) string {
 func (m *dashboard) header() string {
 	if m.showOutput {
 		row := m.rows[m.selected]
-		light, status := m.status(row)
+		light, status, _ := m.status(row)
 		return pair(accent.Render("HCR")+"  "+singleLine(row.Root), light+" "+status, m.width)
 	}
 	state := "Connecting…"
@@ -80,39 +82,43 @@ func (m *dashboard) columns() int {
 	return max(1, min(len(m.rows), (m.width+1)/28))
 }
 
-func (m *dashboard) status(row runner.Row) (string, string) {
+func (m *dashboard) status(row runner.Row) (string, string, lipgloss.Style) {
 	if !m.connected {
 		if m.listErr != nil {
-			return muted.Render("○"), warning.Render("Stale")
+			return muted.Render("○"), warning.Render("Stale"), border
 		}
-		return muted.Render("○"), "Checking…"
+		return muted.Render("○"), "Checking…", border
 	}
 	light := "○"
 	if row.Live {
 		light = "●"
 	}
+	status := m.transitions[keyOf(row)].status
+	if status == "" {
+		status = row.Status
+	}
 	style := muted
-	switch row.Status {
-	case "Running", "Ready", "Completed":
+	switch status {
+	case "Running", "Ready", "Completed", "Up to date":
 		style = good
-	case "Starting", "Waiting":
+	case "Starting", "Stopping":
+		style = changing
+	case "Waiting":
 		style = accent
 	case "Failed", "Timed out", "Blocked":
-		style = warning
+		style = failed
 	}
-	return style.Render(light), style.Render(singleLine(row.Status))
+	return style.Render(light), style.Render(singleLine(status)), style
 }
 
 func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]string {
-	frame := border
+	light, status, frame := m.status(row)
 	label := strong
 	corner, edge, end := "╭", "─", "╮"
 	if focused {
-		frame = accent
 		label = accent
 		corner, edge, end = "┏", "━", "┓"
 	}
-	light, status := m.status(row)
 	location := singleLine(filepath.Base(row.Root))
 	if row.Root == m.service.Root() {
 		location = "here · " + location
@@ -200,8 +206,8 @@ func (m *dashboard) grid(height int) []string {
 	}
 	if height <= cardHeight || m.width < 20 {
 		row := m.rows[m.selected]
-		light, status := m.status(row)
-		return []string{light + " " + accent.Render(singleLine(row.ID)) + "  " + status, singleLine(row.Description)}
+		light, status, _ := m.status(row)
+		return []string{light + " " + accent.Render(singleLine(row.ID)) + "  " + status}
 	}
 	cols := m.columns()
 	width := min(42, (m.width-cols+1)/cols)
@@ -264,19 +270,23 @@ func (m *dashboard) footer() []string {
 	keys := ""
 	if len(m.rows) > 0 {
 		row := m.rows[m.selected]
+		transitioning := m.transitions[keyOf(row)].status != ""
 		if m.showOutput {
-			if summary := outputSummary(row); summary != "" {
+			if summary := outputSummary(row); !transitioning && summary != "" {
 				lines = append(lines, strings.Split(ansi.Wordwrap(summary, max(1, m.width), ""), "\n")...)
 			}
 			keys = "Esc cards   ↑↓/kj scroll   g top   G tail   "
 		} else {
 			lines = append(lines, pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Root), muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows))), m.width))
+			if description := strings.TrimSpace(singleLine(row.Description)); description != "" {
+				lines = append(lines, description)
+			}
+			if !transitioning && row.Detail != "" {
+				lines = append(lines, singleLine(row.Detail))
+			}
 			keys = "←↓↑→/hjkl move   Enter logs   "
 		}
-		if !m.showOutput && row.Detail != "" {
-			lines = append(lines, singleLine(row.Detail))
-		}
-		if m.connected && !m.syncing {
+		if m.connected && !m.syncing && !transitioning {
 			if row.Live && row.Address != "" {
 				keys += "a attach   "
 			}
@@ -300,9 +310,12 @@ func (m *dashboard) footer() []string {
 }
 
 func outputSummary(row runner.Row) string {
+	if row.Status == "Up to date" {
+		return ""
+	}
 	detail := singleLine(row.Detail)
 	var result string
-	style := warning
+	style := failed
 	switch row.Status {
 	case "Completed":
 		result, style = "✓ Task completed successfully", good
@@ -318,7 +331,7 @@ func outputSummary(row runner.Row) string {
 	case "Blocked":
 		result = "Task could not start"
 	case "Stopped":
-		result = "Task stopped"
+		result, style = "Task stopped", muted
 	default:
 		return detail
 	}
@@ -340,8 +353,10 @@ func (m *dashboard) formatOutput() {
 				state += good.Render("  ✓")
 			case "Running":
 				state += good.Render("  ●")
-			case "Failed", "Stopped":
-				state += warning.Render("  ✗ " + singleLine(step.Detail))
+			case "Failed":
+				state += failed.Render("  ✗ " + singleLine(step.Detail))
+			case "Stopped":
+				state += muted.Render("  ✗ " + singleLine(step.Detail))
 			}
 			parts := strings.Split(ansi.Hardwrap(title, width, true), "\n")
 			for i, part := range parts {
@@ -388,6 +403,12 @@ func (m *dashboard) outputLines(height int) []string {
 		switch {
 		case row.Pending:
 			return lines
+		case row.Status == "Up to date":
+			if row.Detail == "" {
+				return lines
+			}
+			message := ansi.Hardwrap(singleLine(row.Detail), m.width, true)
+			return append(lines, strings.Split(message, "\n")...)
 		case row.Status == "Not started":
 			return append(lines, "No execution yet. Press Esc to return to cards.")
 		default:

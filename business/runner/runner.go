@@ -21,6 +21,7 @@ const (
 	rootLabel    = "hcr.root"
 	projectLabel = "hcr.project"
 	commandLabel = "hcr.command"
+	targetLabel  = "hcr.target"
 	roleLabel    = "hcr.role"
 	runLabel     = "hcr.run"
 	coordinator  = "coordinator"
@@ -253,6 +254,12 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 		var doc snapshot
 		if _, err := s.client.DocGet(ctx, run, &doc); err != nil {
 			return nil, err
+		}
+		target := key{root, t.Labels[targetLabel]}
+		if target.id != "" && t.State != "live" && doc.Tasks[target.id].State == "" && apps[target].Labels[runLabel] != run {
+			step := progress{run: run, State: status(t), Detail: terminalDetail(t)}
+			merge(s.finished, target, step)
+			merge(metadata, target, step)
 		}
 		for id, step := range doc.Tasks {
 			k := key{root, id}

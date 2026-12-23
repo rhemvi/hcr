@@ -37,7 +37,7 @@ func (s *Service) Start(ctx context.Context, row Row) error {
 	if row.Live || row.Pending {
 		return fmt.Errorf("%s is already active", row.ID)
 	}
-	_, err := s.Launch(ctx, []string{row.ID})
+	_, err := s.launch(ctx, []string{row.ID}, row.ID)
 	return err
 }
 

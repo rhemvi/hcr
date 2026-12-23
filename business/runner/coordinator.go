@@ -59,6 +59,10 @@ type engine struct {
 }
 
 func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, error) {
+	return s.launch(ctx, args, "")
+}
+
+func (s *Service) launch(ctx context.Context, args []string, target string) (core.Terminal, error) {
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return core.Terminal{}, err
@@ -74,7 +78,11 @@ func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, err
 	if !ok {
 		path = "/usr/local/bin:/usr/bin:/bin"
 	}
-	terminal, err := s.client.Run(ctx, core.RunParams{Argv: []string{s.binary, "__coordinate"}, CWD: s.Root(), Name: run, Labels: labels(s.Root(), run, coordinator, run), Env: map[string]string{"PATH": path, "HC_SOCKET": s.client.Socket, payload: string(data)}})
+	runLabels := labels(s.Root(), run, coordinator, run)
+	if target != "" {
+		runLabels[targetLabel] = target
+	}
+	terminal, err := s.client.Run(ctx, core.RunParams{Argv: []string{s.binary, "__coordinate"}, CWD: s.Root(), Name: run, Labels: runLabels, Env: map[string]string{"PATH": path, "HC_SOCKET": s.client.Socket, payload: string(data)}})
 	if err != nil {
 		return terminal, fmt.Errorf("start coordinator on %s: %w; check hc server start", s.client.Socket, err)
 	}
@@ -228,7 +236,7 @@ func (e *engine) update(id string, p progress, steps ...commandStep) {
 
 func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 	prior := e.doc.Tasks[id]
-	if p.State == "Waiting" || len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" {
+	if p.State == "Waiting" || p.State == "Up to date" || len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" {
 		for _, step := range prior.Steps {
 			e.stepBytes -= step.size()
 		}
@@ -280,6 +288,8 @@ func (e *engine) State(name, state, detail string) {
 		e.update(name, progress{State: "Blocked", Detail: detail})
 	case "stopped":
 		e.update(name, progress{State: "Stopped"})
+	case "up-to-date":
+		e.update(name, progress{State: "Up to date", Detail: detail})
 	case "completed":
 		e.update(name, progress{State: "Completed"})
 	case "failed":

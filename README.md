@@ -100,6 +100,10 @@ Choose one strategy:
 
 Arrow keys or `h j k l` select a card. `Enter` shows logs, `Esc` returns, `a` attaches interactively, and `Ctrl+]` detaches. `s` starts a local task or stops the selected run, `R` restarts locally, `r` refreshes and `q` quits.
 
+The footer shows the selected task's name, directory and description when available. Starting and stopping turn the card yellow immediately. Repeated start or stop requests are ignored until Core confirms the change. Running and ready tasks are green, failed tasks are red, and stopped or idle tasks are gray.
+
+When Task skips a run because its checks pass, the card shows **Up to date** in green. `Enter` shows Task's up-to-date message instead of logs from a previous run. Silent mode suppresses the message, not the status.
+
 In All and Local, `d` runs `hcr down` **without confirmation**. It cancels startup and stops managed tasks in the project where HCR was opened, even if another project's card is selected. It is disabled in Global. Use `hcr kill-all` for a cross-project shutdown with confirmation.
 
 `Enter` shows only the selected task's latest managed execution. Commands appear in execution order with their terminal addresses, retained output and results. Task's `silent` and secret masking apply to announcements, not to what a program prints. Dependencies have their own cards. Failed readiness checks and blocked tasks show the reason even when no command ran.

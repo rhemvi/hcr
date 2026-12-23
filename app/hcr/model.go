@@ -38,14 +38,15 @@ type dashboard struct {
 	selected      int
 	width, height int
 
-	connected  bool
-	listErr    error
-	listing    bool
-	generation uint64
-	pollID     uint64
-	pending    bool
-	syncing    bool
-	notice     string
+	connected   bool
+	listErr     error
+	listing     bool
+	generation  uint64
+	pollID      uint64
+	pending     bool
+	syncing     bool
+	notice      string
+	transitions map[taskKey]transition
 
 	showOutput bool
 	cancelRead context.CancelFunc
@@ -69,11 +70,53 @@ type output struct {
 	steps []runner.Step
 }
 
-type changed struct{ err error }
+type taskKey struct{ root, id string }
+
+type transition struct {
+	previous runner.Row
+	status   string
+}
+
+type changed struct {
+	target taskKey
+	err    error
+}
+
+func keyOf(row runner.Row) taskKey {
+	return taskKey{row.Root, row.ID}
+}
+
+func (t transition) confirmed(row runner.Row) bool {
+	if t.status == "Stopping" {
+		return !row.Live && !row.Pending || !row.SameRun(t.previous)
+	}
+	if row.Status == "Not started" {
+		return false
+	}
+	if !row.SameRun(t.previous) {
+		return true
+	}
+	if t.previous.Live || t.previous.Pending {
+		return false
+	}
+	return row.Live || row.Pending || row.Status != t.previous.Status
+}
+
+func (m *dashboard) reconcile(rows []runner.Row) {
+	for target, change := range m.transitions {
+		i := slices.IndexFunc(rows, func(row runner.Row) bool { return keyOf(row) == target })
+		if i < 0 || change.confirmed(rows[i]) {
+			delete(m.transitions, target)
+		}
+	}
+}
 
 func newDashboard(service dashboardService, socket string) *dashboard {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &dashboard{service: service, ctx: ctx, cancel: cancel, socket: socket}
+	m := &dashboard{
+		service: service, ctx: ctx, cancel: cancel, socket: socket,
+		transitions: make(map[taskKey]transition),
+	}
 	m.setRows(service.Commands())
 	return m
 }
@@ -100,11 +143,18 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	if msg.generation != m.generation {
 		return m.refresh()
 	}
-	id := m.pollID
-	next := tea.Tick(time.Second, func(time.Time) tea.Msg { return poll(id) })
 	m.syncing = false
 	m.listErr = msg.err
 	m.connected = msg.err == nil
+	interval := time.Second
+	if m.connected {
+		m.reconcile(msg.rows)
+		if len(m.transitions) != 0 {
+			interval = 100 * time.Millisecond
+		}
+	}
+	id := m.pollID
+	next := tea.Tick(interval, func(time.Time) tea.Msg { return poll(id) })
 	if !m.connected {
 		m.stopRead()
 		return next
@@ -176,6 +226,7 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if msg.err != nil {
+			delete(m.transitions, msg.target)
 			m.notice = singleLine(msg.err.Error())
 		}
 		return m, m.refresh()
@@ -265,20 +316,29 @@ func (m *dashboard) action(key string) tea.Cmd {
 		return nil
 	}
 	service, row := m.service, m.rows[m.selected]
+	target := keyOf(row)
 	var cmd tea.Cmd
+	var action func(context.Context, runner.Row) error
+	var status string
 	switch {
-	case key == "a" && row.Live && row.Address != "":
-		cmd = tea.Exec(&attachment{ctx: m.ctx, service: service, row: row}, func(err error) tea.Msg { return changed{err} })
 	case key == "d" && m.canDown():
-		cmd = func() tea.Msg { return changed{service.Down(context.Background())} }
+		cmd = func() tea.Msg { return changed{err: service.Down(context.Background())} }
+	case m.transitions[target].status != "":
+		return nil
+	case key == "a" && row.Live && row.Address != "":
+		cmd = tea.Exec(&attachment{ctx: m.ctx, service: service, row: row}, func(err error) tea.Msg { return changed{err: err} })
 	case key == "s" && (row.Live || row.Pending):
-		cmd = func() tea.Msg { return changed{service.Stop(context.Background(), row)} }
+		action, status = service.Stop, "Stopping"
 	case key == "s" && row.Local:
-		cmd = func() tea.Msg { return changed{service.Start(context.Background(), row)} }
+		action, status = service.Start, "Starting"
 	case key == "R" && row.Local:
-		cmd = func() tea.Msg { return changed{service.Restart(context.Background(), row)} }
+		action, status = service.Restart, "Starting"
 	default:
 		return nil
+	}
+	if action != nil {
+		m.transitions[target] = transition{previous: row, status: status}
+		cmd = func() tea.Msg { return changed{target: target, err: action(context.Background(), row)} }
 	}
 	m.stopRead()
 	m.notice = ""

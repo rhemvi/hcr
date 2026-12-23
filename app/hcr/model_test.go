@@ -138,6 +138,22 @@ func TestCardNavigationAndOwnedStop(t *testing.T) {
 	}
 }
 
+func TestSelectedTaskDescription(t *testing.T) {
+	task := web
+	task.Description = "Serve the application\nwith \x1b[32mlive reload\x1b[0m on port 8080"
+	task.Detail = "Waiting for database"
+	m := setup(&tasks{rows: []runner.Row{task, api}})
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "\nweb  "+root) || !strings.Contains(view, "\nServe the application with live reload on port 8080\nWaiting for database\n") {
+		t.Fatal(view)
+	}
+	m.key("right")
+	view = ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "\napi  "+root) || strings.Contains(view, "port 8080") || strings.Contains(view, "Waiting for database") {
+		t.Fatal(view)
+	}
+}
+
 func TestProjectViewsAndScopedActions(t *testing.T) {
 	waiting := runner.Row{Root: "/work/payments", ID: "worker", Pending: true, Status: "Waiting"}
 	finished := runner.Row{Root: elsewhere.Root, ID: "migrate", Status: "Completed"}
@@ -243,6 +259,73 @@ func TestEmptyDirectoryAndDisappearingApps(t *testing.T) {
 	s.rows = nil
 	m.Update(m.key("r")())
 	if !strings.Contains(m.View().Content, "No running") || strings.Contains(m.View().Content, "logs for") {
+		t.Fatal(m.View().Content)
+	}
+}
+
+func TestStartAndStopWaitForCore(t *testing.T) {
+	s := &tasks{rows: []runner.Row{web, api}}
+	m := setup(s)
+	check := func(status string) {
+		t.Helper()
+		view := ansi.Strip(m.View().Content)
+		if !strings.Contains(view, status) || m.key("s") != nil || m.key("R") != nil {
+			t.Fatalf("expected %s without duplicate actions:\n%s", status, view)
+		}
+	}
+	start := m.key("s")
+	check("Starting")
+	_, refresh := m.Update(start())
+	m.Update(refresh())
+	check("Starting")
+	m.key("right")
+	if !strings.Contains(m.View().Content, "s stop") {
+		t.Fatal("start blocked a different task")
+	}
+	m.key("left")
+	s.rows[0].Address, s.rows[0].Live, s.rows[0].Status = "t1", true, "Running"
+	m.Update(m.key("r")())
+	if !strings.Contains(m.View().Content, "Running") || !strings.Contains(m.View().Content, "s stop") {
+		t.Fatal(m.View().Content)
+	}
+	stop := m.key("s")
+	check("Stopping")
+	_, refresh = m.Update(stop())
+	m.Update(refresh())
+	check("Stopping")
+	s.rows[0].Live, s.rows[0].Status = false, "Stopped"
+	m.Update(m.key("r")())
+	if !strings.Contains(m.View().Content, "Stopped") || m.key("s") == nil {
+		t.Fatal(m.View().Content)
+	}
+	if len(s.requests) != 2 || s.requests[0].name != "start" || s.requests[1].name != "stop" {
+		t.Fatal(s.requests)
+	}
+}
+
+func TestRestartWaitsForNewRunAndAllowsRetryAfterFailure(t *testing.T) {
+	s := &tasks{rows: []runner.Row{api}}
+	m := setup(s)
+	_, refresh := m.Update(m.key("R")())
+	s.rows[0].Live, s.rows[0].Status = false, "Stopped"
+	m.Update(refresh())
+	if !strings.Contains(m.View().Content, "Starting") || m.key("s") != nil {
+		t.Fatal("previous run's exit ended the restart")
+	}
+	s.rows[0].Address, s.rows[0].Status = "", "Not started"
+	m.Update(m.key("r")())
+	if !strings.Contains(m.View().Content, "Starting") || m.key("s") != nil {
+		t.Fatal("losing the old terminal allowed a duplicate launch")
+	}
+	s.rows[0].Address, s.rows[0].Status = "t3", "Failed"
+	m.Update(m.key("r")())
+	if !strings.Contains(m.View().Content, "Failed") || !strings.Contains(m.View().Content, "s start") {
+		t.Fatal(m.View().Content)
+	}
+	s.actionErr = errors.New("launch rejected")
+	_, refresh = m.Update(m.key("s")())
+	m.Update(refresh())
+	if !strings.Contains(m.View().Content, "launch rejected") || m.key("s") == nil {
 		t.Fatal(m.View().Content)
 	}
 }
@@ -417,6 +500,21 @@ func TestOutputPauseWhileLive(t *testing.T) {
 	m.Update(m.key("G")())
 	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "later") || strings.Contains(view, "Paused") {
 		t.Fatal(view)
+	}
+}
+
+func TestUpToDateLogWithoutTerminal(t *testing.T) {
+	const message = `task: Task "frontend:install" is up to date`
+	for _, detail := range []string{message, ""} {
+		row := runner.Row{Root: root, ID: "frontend:install", Local: true, Status: "Up to date", Detail: detail}
+		m := setup(&tasks{rows: []runner.Row{row}})
+		if !strings.Contains(m.View().Content, good.Render("Up to date")) || m.key("enter") != nil {
+			t.Fatal(m.View().Content)
+		}
+		view := ansi.Strip(m.View().Content)
+		if strings.Contains(view, "No commands") || strings.Contains(view, "Completed") || !strings.Contains(view, "Up to date") || strings.Count(view, message) != strings.Count(detail, message) {
+			t.Fatal(view)
+		}
 	}
 }
 

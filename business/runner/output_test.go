@@ -66,6 +66,20 @@ func TestTaskHistoryBoundedAndReset(t *testing.T) {
 	}
 }
 
+func TestUpToDateReplacesPreviousCommandOutput(t *testing.T) {
+	e := &engine{doc: snapshot{Tasks: make(map[string]progress)}}
+	e.record("install", progress{State: "Running", Address: "t1"}, commandStep{Address: "t1", Announcement: "install"})
+	e.record("install", progress{State: "Completed"})
+	const message = `task: Task "install" is up to date`
+	e.record("install", progress{State: "Up to date", Detail: message})
+	p := e.doc.Tasks["install"]
+	row := Row{ID: "install", Address: p.Address}
+	row.setOutput(p, nil)
+	if row.HasOutput() || p.Detail != message || e.stepBytes != 0 {
+		t.Fatalf("stale command history after skip: %+v", p)
+	}
+}
+
 func TestReadinessFailurePreservesStepsAndBlocksDependent(t *testing.T) {
 	e := &engine{doc: snapshot{Tasks: make(map[string]progress)}}
 	e.record("api", progress{State: "Waiting", Detail: "Waiting for db, build"})
