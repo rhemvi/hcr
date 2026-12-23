@@ -22,6 +22,7 @@ const (
 	projectLabel = "hcr.project"
 	commandLabel = "hcr.command"
 	targetLabel  = "hcr.target"
+	historyLabel = "hcr.history"
 	roleLabel    = "hcr.role"
 	runLabel     = "hcr.run"
 	coordinator  = "coordinator"
@@ -36,7 +37,7 @@ type Service struct {
 	binary  string
 
 	historyMu sync.Mutex
-	seen      map[string]bool
+	seen      map[string]string
 	finished  map[key]progress
 }
 
@@ -48,7 +49,7 @@ type Row struct {
 }
 
 func New(p project.Project, client core.Client, binary string) *Service {
-	return &Service{project: p, client: client, binary: binary, seen: make(map[string]bool), finished: make(map[key]progress)}
+	return &Service{project: p, client: client, binary: binary, seen: make(map[string]string), finished: make(map[key]progress)}
 }
 
 func (s *Service) Root() string { return s.project.Root }
@@ -215,14 +216,14 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, apps map[key]core.Terminal) (map[key]progress, error) {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
-	for run := range s.seen {
-		if _, ok := runs[run]; !ok {
+	for run, revision := range s.seen {
+		if t, ok := runs[run]; !ok || t.Labels[historyLabel] != revision {
 			delete(s.seen, run)
 		}
 	}
 	metadata := make(map[key]progress)
 	for k, step := range s.finished {
-		if s.seen[step.run] {
+		if _, ok := s.seen[step.run]; ok {
 			metadata[k] = step
 		} else {
 			delete(s.finished, k)
@@ -248,7 +249,7 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 	}
 	for run, t := range runs {
 		root := t.Labels[rootLabel]
-		if s.seen[run] || t.State != "live" && root != s.Root() && !needed[run] {
+		if _, seen := s.seen[run]; seen || t.State != "live" && root != s.Root() && !needed[run] {
 			continue
 		}
 		var doc snapshot
@@ -273,7 +274,7 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			merge(metadata, k, step)
 		}
 		if t.State != "live" {
-			s.seen[run] = true
+			s.seen[run] = t.Labels[historyLabel]
 		}
 	}
 	return metadata, nil

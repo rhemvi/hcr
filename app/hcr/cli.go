@@ -32,7 +32,9 @@ const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
   hcr kill TASK|ADDRESS   Stop an owned task
   hcr restart TASK        Restart a task in this project
   hcr down                Stop this project, including pending startup
-  hcr kill-all            Confirm shutdown across all HCR projects
+  hcr kill-all [--clean]  Confirm shutdown across all HCR projects, optionally clear history
+  hcr clean-history [TASK | --all]
+                          Remove finished history for a task, this project or all projects
 
 Flags:
 `
@@ -40,6 +42,8 @@ Flags:
 type options struct {
 	inv    taskcli.Invocation
 	detach bool
+	all    bool
+	clean  bool
 }
 
 func parse(argv []string, out io.Writer) (options, error) {
@@ -49,6 +53,8 @@ func parse(argv []string, out io.Writer) (options, error) {
 		ProgramName: "hcr", Stdout: out,
 		AddFlags: func(fs *pflag.FlagSet) {
 			fs.BoolVar(&o.detach, "detach", false, "Return after submitting the orchestration to Core")
+			fs.BoolVar(&o.all, "all", false, "Clean finished history across all projects (clean-history only)")
+			fs.BoolVar(&o.clean, "clean", false, "Clear finished history after shutdown (kill-all only)")
 		},
 	})
 	return o, err
@@ -80,8 +86,25 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	action := ""
 	if !explicit && !in.Status && len(in.Args) > 0 {
 		switch in.Args[0] {
-		case "ls", "down", "kill-all", "attach", "kill", "restart":
+		case "ls", "down", "kill-all", "attach", "kill", "restart", "clean-history":
 			action = in.Args[0]
+		}
+	}
+	if o.all && action != "clean-history" {
+		return errors.New("--all is only valid with clean-history")
+	}
+	if o.clean && action != "kill-all" {
+		return errors.New("--clean is only valid with kill-all")
+	}
+	switch action {
+	case "clean-history":
+		invalidScope := len(in.Args) > 2 || len(in.Args) == 2 && (o.all || in.Args[1] == "")
+		if invalidScope || o.detach || in.Watch || len(in.Extra) != 0 {
+			return errors.New("usage: hcr clean-history [TASK | --all]")
+		}
+	case "kill-all":
+		if len(in.Args) != 1 || o.detach || in.Watch || len(in.Extra) != 0 {
+			return errors.New("usage: hcr kill-all [--clean]")
 		}
 	}
 	openDashboard := len(in.Args) == 0 && !in.Status && !in.Watch
@@ -104,7 +127,7 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	}
 	service := runner.New(p, client, binary)
 	if action != "" {
-		return lifecycle(ctx, service, in.Args, os.Stdin, os.Stdout)
+		return lifecycle(ctx, service, o, os.Stdin, os.Stdout)
 	}
 	if openDashboard {
 		_, err := tea.NewProgram(newDashboard(service, client.Socket), tea.WithContext(ctx)).Run()
@@ -125,6 +148,13 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	}
 	fmt.Printf("Submitted orchestration %s (%s)\n", t.Name, t.Address)
 	return nil
+}
+
+func historyMessage(cleaned bool) string {
+	if cleaned {
+		return "Finished history cleared."
+	}
+	return "No finished history to clear."
 }
 
 func runLocal(ctx context.Context, in *taskcli.Invocation, explicit bool) error {
@@ -154,14 +184,26 @@ func runLocal(ctx context.Context, in *taskcli.Invocation, explicit bool) error 
 	return interp.ExitStatus(in.Report(err))
 }
 
-func lifecycle(ctx context.Context, s *runner.Service, args []string, input *os.File, out io.Writer) error {
+func lifecycle(ctx context.Context, s *runner.Service, o options, input *os.File, out io.Writer) error {
+	args := o.inv.Args
 	action := args[0]
 	switch action {
-	case "ls", "down", "kill-all":
+	case "clean-history":
+		scope := runner.HistoryScope{Root: s.Root(), All: o.all}
+		if len(args) == 2 {
+			scope.Task = args[1]
+		}
+		cleaned, err := s.CleanHistory(ctx, scope)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, historyMessage(cleaned))
+		return nil
+	case "ls", "down":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: hcr %s", action)
 		}
-	default:
+	case "attach", "kill", "restart":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: hcr %s TASK", action)
 		}
@@ -189,17 +231,34 @@ func lifecycle(ctx context.Context, s *runner.Service, args []string, input *os.
 		}
 		if plan.Empty() {
 			fmt.Fprintln(out, "Nothing to stop.")
-			return nil
+			if !o.clean {
+				return nil
+			}
 		}
 		plan.Preview(out)
-		fmt.Fprint(out, "Stop these HCR runs across all projects? [y/N] ")
+		switch {
+		case plan.Empty():
+			fmt.Fprint(out, "Clear finished HCR history and logs across all projects? [y/N] ")
+		case o.clean:
+			fmt.Fprint(out, "Stop these HCR runs and clear history and logs across all projects? [y/N] ")
+		default:
+			fmt.Fprint(out, "Stop these HCR runs across all projects? [y/N] ")
+		}
 		answer := bufio.NewScanner(input)
 		if !answer.Scan() {
 			return answer.Err()
 		}
 		switch strings.ToLower(strings.TrimSpace(answer.Text())) {
 		case "y", "yes":
-			return s.Shutdown(ctx, plan)
+			if !o.clean {
+				return s.Shutdown(ctx, plan)
+			}
+			cleaned, err := s.ShutdownAndClean(ctx, plan)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(out, historyMessage(cleaned))
+			return nil
 		default:
 			fmt.Fprintln(out, "Cancelled.")
 			return nil

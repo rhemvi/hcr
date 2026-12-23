@@ -79,6 +79,37 @@ tasks:
 	}
 }
 
+func TestInvalidHistoryScopeDoesNotReachCore(t *testing.T) {
+	for _, args := range [][]string{
+		{"clean-history", "--all", "build"},
+		{"clean-history", "build", "deploy"},
+		{"clean-history", ""},
+		{"clean-history", "--", "build"},
+		{"clean-history", "--detach"},
+		{"down", "--all"},
+	} {
+		err := runCLI(t.Context(), args, func() (core.Client, error) {
+			t.Fatalf("unsafe scope %q reached Core", args)
+			return core.Client{}, nil
+		}, "")
+		if err == nil || !strings.Contains(err.Error(), "clean-history") {
+			t.Fatalf("%q: %v", args, err)
+		}
+	}
+}
+
+func TestCleanFlagRequiresKillAll(t *testing.T) {
+	for _, action := range []string{"down", "clean-history"} {
+		err := runCLI(t.Context(), []string{action, "--clean"}, func() (core.Client, error) {
+			t.Fatalf("invalid %s --clean reached Core", action)
+			return core.Client{}, nil
+		}, "")
+		if err == nil || !strings.Contains(err.Error(), "kill-all") {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDetachedInvocation(t *testing.T) {
 	o, err := parse([]string{"backend", "--detach", "-d", "/tmp/project with spaces", "NAME=test", "--", "--flag", "two words"}, io.Discard)
 	if err != nil {

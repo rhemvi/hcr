@@ -20,6 +20,7 @@ type dashboardService interface {
 	Stop(context.Context, runner.Row) error
 	Restart(context.Context, runner.Row) error
 	Down(context.Context) error
+	CleanHistory(context.Context, runner.HistoryScope) (bool, error)
 	Read(context.Context, runner.Row, []runner.Step) []runner.Step
 	Attach(context.Context, runner.Row, *os.File, io.Writer) error
 }
@@ -79,6 +80,7 @@ type transition struct {
 
 type changed struct {
 	target taskKey
+	notice string
 	err    error
 }
 
@@ -228,6 +230,8 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			delete(m.transitions, msg.target)
 			m.notice = singleLine(msg.err.Error())
+		} else {
+			m.notice = msg.notice
 		}
 		return m, m.refresh()
 	}
@@ -258,7 +262,7 @@ func (m *dashboard) key(key string) tea.Cmd {
 	if len(m.rows) == 0 || m.ctx.Err() != nil {
 		return nil
 	}
-	if key == "a" {
+	if key == "a" || key == "c" {
 		return m.action(key)
 	}
 	if m.showOutput {
@@ -301,13 +305,13 @@ func (m *dashboard) key(key string) tea.Cmd {
 	case "enter":
 		m.showOutput = true
 		return m.readOutput()
-	case "s", "R", "d":
+	case "s", "R", "d", "C":
 		return m.action(key)
 	}
 	return nil
 }
 
-func (m *dashboard) canDown() bool {
+func (m *dashboard) localActions() bool {
 	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].root == m.service.Root()
 }
 
@@ -321,10 +325,14 @@ func (m *dashboard) action(key string) tea.Cmd {
 	var action func(context.Context, runner.Row) error
 	var status string
 	switch {
-	case key == "d" && m.canDown():
+	case key == "d" && m.localActions():
 		cmd = func() tea.Msg { return changed{err: service.Down(context.Background())} }
+	case key == "C" && m.localActions():
+		cmd = m.cleanHistory(runner.HistoryScope{Root: service.Root()})
 	case m.transitions[target].status != "":
 		return nil
+	case key == "c" && row.CanCleanHistory():
+		cmd = m.cleanHistory(runner.HistoryScope{Root: row.Root, Task: row.ID})
 	case key == "a" && row.Live && row.Address != "":
 		cmd = tea.Exec(&attachment{ctx: m.ctx, service: service, row: row}, func(err error) tea.Msg { return changed{err: err} })
 	case key == "s" && (row.Live || row.Pending):
@@ -346,6 +354,14 @@ func (m *dashboard) action(key string) tea.Cmd {
 	m.pending = true
 	m.syncing = true
 	return cmd
+}
+
+func (m *dashboard) cleanHistory(scope runner.HistoryScope) tea.Cmd {
+	service := m.service
+	return func() tea.Msg {
+		cleaned, err := service.CleanHistory(context.Background(), scope)
+		return changed{notice: historyMessage(cleaned), err: err}
+	}
 }
 
 type attachment struct {

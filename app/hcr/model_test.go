@@ -79,6 +79,10 @@ func (s *tasks) Down(ctx context.Context) error {
 	return s.record(ctx, "down", runner.Row{})
 }
 
+func (s *tasks) CleanHistory(ctx context.Context, scope runner.HistoryScope) (bool, error) {
+	return true, s.record(ctx, "clean-history", runner.Row{Root: scope.Root, ID: scope.Task})
+}
+
 func (s *tasks) Attach(ctx context.Context, row runner.Row, input *os.File, output io.Writer) error {
 	s.input = input
 	if _, err := io.WriteString(output, "terminal "+row.Address); err != nil {
@@ -443,6 +447,46 @@ func TestQuitCancelsReadsButNotLaunch(t *testing.T) {
 	_, quit := m.Update(launch())
 	if _, ok := quit().(tea.QuitMsg); !ok || s.actionCtx.Err() != nil || !slices.Equal(s.requests, []request{{"start", web}}) {
 		t.Fatal("quit interrupted detached start")
+	}
+}
+
+func TestCleanHistoryResetsLogsAndScopesProjectShortcut(t *testing.T) {
+	finished := web
+	finished.Status, finished.Address = "Completed", "t3"
+	s := &tasks{rows: []runner.Row{finished, api, elsewhere}}
+	m := setup(s)
+	m.Update(m.key("enter")())
+	if !strings.Contains(m.View().Content, "logs for t3") {
+		t.Fatal(m.View().Content)
+	}
+	clean := m.key("c")
+	if clean == nil || m.key("c") != nil {
+		t.Fatal("expected one cleanup")
+	}
+	_, refresh := m.Update(clean())
+	s.rows[0] = web
+	m.Update(refresh())
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "Not started") || strings.Contains(view, "logs for t3") || m.key("c") != nil {
+		t.Fatal(view)
+	}
+	m.key("esc")
+	m.key("down")
+	if m.rows[m.selected] != elsewhere || m.key("c") != nil {
+		t.Fatal("live task offered cleanup")
+	}
+	_, refresh = m.Update(m.key("C")())
+	m.Update(refresh())
+	want := []request{
+		{"clean-history", runner.Row{Root: root, ID: web.ID}},
+		{"clean-history", runner.Row{Root: root}},
+	}
+	if !slices.Equal(s.requests, want) {
+		t.Fatal(s.requests)
+	}
+	m.key("shift+tab")
+	if m.key("C") != nil {
+		t.Fatal("Global allowed project cleanup")
 	}
 }
 

@@ -290,6 +290,9 @@ func (m *dashboard) footer() []string {
 			if row.Live && row.Address != "" {
 				keys += "a attach   "
 			}
+			if row.CanCleanHistory() {
+				keys += "c clean history   "
+			}
 			if !m.showOutput {
 				if row.Live || row.Pending {
 					keys += "s stop   "
@@ -299,8 +302,8 @@ func (m *dashboard) footer() []string {
 				if row.Local {
 					keys += "R restart   "
 				}
-				if m.canDown() {
-					keys += "d stop local project   "
+				if m.localActions() {
+					keys += "d stop local project   C clean project history   "
 				}
 			}
 		}

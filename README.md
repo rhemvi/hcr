@@ -83,6 +83,8 @@ Use `Tab` and `Shift+Tab` to switch views:
 | `g` / `G` | Jump to the top / resume following live output. |
 | `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
 | `d` | Stop the current project in All or Local, **without confirmation**. |
+| `c` | Clear the selected task’s finished history from its card or logs. |
+| `C` | Clear the current project’s finished history in All or Local. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
 
 **`d` acts on the project where you opened HCR**, even if you selected a card from another project. It’s disabled in Global. To preview and confirm a shutdown across all projects, use `hcr kill-all`.
@@ -90,6 +92,20 @@ Use `Tab` and `Shift+Tab` to switch views:
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 
 `Enter` shows the latest managed run of the selected task. Commands appear in execution order with their terminal addresses, output and results. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
+
+## Clear finished history
+
+```sh
+hcr clean-history frontend:install  # One task in the current project
+hcr clean-history                   # The current project
+hcr clean-history --all             # All HCR projects in this Core session
+```
+
+Cleanup removes finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
+
+`C` targets the project where you opened the dashboard, even if another project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
+
+To **stop all HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
 
 ## Command line
 

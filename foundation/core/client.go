@@ -104,6 +104,20 @@ func (c Client) Kill(ctx context.Context, address string) error {
 	return err
 }
 
+func (c Client) Remove(ctx context.Context, address string) error {
+	_, err := call[struct{}](ctx, c, "terminal.rm", terminalParams{address}, mutationTimeout)
+	return err
+}
+
+func (c Client) Label(ctx context.Context, address string, labels map[string]string) error {
+	params := struct {
+		Terminal string            `json:"terminal"`
+		Labels   map[string]string `json:"labels"`
+	}{address, labels}
+	_, err := call[struct{}](ctx, c, "terminal.label", params, mutationTimeout)
+	return err
+}
+
 func (c Client) Read(ctx context.Context, address string) (string, error) {
 	params := struct {
 		Terminal string `json:"terminal"`
