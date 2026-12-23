@@ -1,0 +1,137 @@
+package dashboard
+
+import (
+	"cmp"
+	"slices"
+	"sort"
+
+	"github.com/rhemvi/hcr/business/runner"
+)
+
+type scope int
+
+const (
+	allProjects scope = iota
+	localProject
+	globalActive
+)
+
+var scopeNames = [...]string{"All", "Local", "Global"}
+
+type projectGroup struct {
+	root          string
+	first, end    int
+	live, pending int
+}
+
+type cardBand struct {
+	first, end, group int
+}
+
+// Keep Taskfile order within a project, including local tasks discovered through Core.
+func (m *Model) setRows(rows []runner.Row) {
+	root := m.service.Root()
+	compare := func(a, b runner.Row) int {
+		if a.Root == b.Root {
+			return 0
+		}
+		if a.Root == root {
+			return -1
+		}
+		if b.Root == root {
+			return 1
+		}
+		return cmp.Compare(a.Root, b.Root)
+	}
+	if !slices.IsSortedFunc(rows, compare) {
+		slices.SortStableFunc(rows, compare)
+	}
+	m.all = rows
+	m.filter(false)
+}
+
+func (m *Model) filter(switched bool) {
+	var previous runner.Row
+	if len(m.rows) != 0 {
+		previous = m.rows[m.selected]
+	}
+	m.rows = m.all
+	switch m.scope {
+	case localProject:
+		root := m.service.Root()
+		for i, row := range m.all {
+			if row.Root != root {
+				m.rows = m.all[:i]
+				break
+			}
+		}
+	case globalActive:
+		m.active = m.active[:0]
+		for _, row := range m.all {
+			if row.Live || row.Pending {
+				m.active = append(m.active, row)
+			}
+		}
+		m.rows = m.active
+	}
+	m.groups = m.groups[:0]
+	found := false
+	for i, row := range m.rows {
+		if i == 0 || m.rows[i-1].Root != row.Root {
+			m.groups = append(m.groups, projectGroup{root: row.Root, first: i})
+		}
+		group := &m.groups[len(m.groups)-1]
+		group.end = i + 1
+		if row.Live {
+			group.live++
+		} else if row.Pending {
+			group.pending++
+		}
+		if row.Root == previous.Root && row.ID == previous.ID {
+			found = true
+			m.selected = i
+			if !row.SameRun(previous) {
+				m.resetLogs()
+			} else if !row.SameOutput(previous) {
+				m.stopRead()
+				m.complete = false
+				if !m.paused {
+					m.logs = nil
+				}
+			}
+		}
+	}
+	if !found {
+		m.selected = max(0, min(m.selected, len(m.rows)-1))
+		if switched {
+			m.selected = 0
+		}
+		m.showOutput = false
+		m.resetLogs()
+	}
+	m.layout()
+}
+
+func (m *Model) layout() {
+	m.bands = m.bands[:0]
+	cols := m.columns()
+	for i, group := range m.groups {
+		for first := group.first; first < group.end; first += cols {
+			m.bands = append(m.bands, cardBand{first, min(group.end, first+cols), i})
+		}
+	}
+}
+
+func (m *Model) selectedBand() int {
+	return sort.Search(len(m.bands), func(i int) bool { return m.bands[i].end > m.selected })
+}
+
+func (m *Model) move(dx, dy int) {
+	i := m.selectedBand()
+	if i+dy < 0 || i+dy >= len(m.bands) {
+		return
+	}
+	col := m.selected - m.bands[i].first
+	target := m.bands[i+dy]
+	m.selected = max(target.first, min(target.first+col+dx, target.end-1))
+}

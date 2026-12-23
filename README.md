@@ -92,9 +92,21 @@ Choose one strategy:
 
 ## Dashboard
 
-Cards show local tasks and active HCR tasks elsewhere. Arrow keys or `h j k l` select. `Enter` shows logs, `Esc` returns, `a` attaches interactively, and `Ctrl+]` detaches. `s` starts a local task or stops the selected run, `R` restarts locally, `d` stops this project, `r` refreshes and `q` quits. There is no `u` shortcut.
+`Tab` cycles through project views. `Shift+Tab` goes back. Each project has its own heading and activity counts.
 
-Core owns the PTYs and output. A coordinator in a separate Core terminal loads the Taskfile once per run and publishes progress in a versioned Core document. HCR uses labels and deterministic names to distinguish its local terminals from unrelated sessions. The dashboard observes these records; it never schedules dependencies or runs probes. Changes to a Taskfile affect new runs, not a graph already in memory.
+- **All** (default): the current project's tasks first, then tasks from active runs in other projects.
+- **Local**: only the current project, including idle and finished tasks.
+- **Global**: running and pending tasks across the connected Core session, including the current project. No local Taskfile is required.
+
+Arrow keys or `h j k l` select a card. `Enter` shows logs, `Esc` returns, `a` attaches interactively, and `Ctrl+]` detaches. `s` starts a local task or stops the selected run, `R` restarts locally, `r` refreshes and `q` quits.
+
+In All and Local, `d` runs `hcr down` **without confirmation**. It cancels startup and stops managed tasks in the project where HCR was opened, even if another project's card is selected. It is disabled in Global. Use `hcr kill-all` for a cross-project shutdown with confirmation.
+
+`Enter` shows only the selected task's latest managed execution. Commands appear in execution order with their terminal addresses, retained output and results. Task's `silent` and secret masking apply to announcements, not to what a program prints. Dependencies have their own cards. Failed readiness checks and blocked tasks show the reason even when no command ran.
+
+Use `↑`/`↓` or `k`/`j` to scroll, `g` to jump to the top and `G` to resume following live output. Scrolling up pauses the view, not the application. Use `a` to send input to the live application instead.
+
+Core owns the PTYs and output. HCR reads each terminal's screen and up to 100 lines of history. A coordinator loads the Taskfile once per run and records progress and command references in a versioned Core document, not a copy of the logs. HCR keeps up to 64 recent commands per task, subject to the document size budget and Core retention. Older runs without command metadata show the last terminal's output. Closing the dashboard does not stop work. Taskfile changes affect new runs, not a graph already in memory.
 
 ## Development
 

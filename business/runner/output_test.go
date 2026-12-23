@@ -1,0 +1,80 @@
+package runner
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/rhemvi/hcr/foundation/core"
+)
+
+func TestTaskOutputOwnershipAndCache(t *testing.T) {
+	const root, run = "/app", "hcr-run-new"
+	zero := 0
+	row := Row{Root: root, ID: "build", Address: "t5", run: run}
+	p := progress{run: run, Address: row.Address}
+	terminals := make(map[string]core.Terminal)
+	for i, l := range []map[string]string{
+		labels(root, row.ID, application, run),
+		labels(root, "db", application, run),
+		labels(root, row.ID, application, "hcr-run-old"),
+		labels("/other", row.ID, application, run),
+		labels(root, row.ID, application, run),
+		labels(root, row.ID, deferred, run),
+	} {
+		address := fmt.Sprintf("t%d", i+1)
+		terminals[address] = core.Terminal{Address: address, Labels: l, State: "finished", ExitCode: &zero}
+		p.Steps = append(p.Steps, commandStep{Announcement: "command " + address, Address: address})
+	}
+	row.setOutput(p, terminals)
+	previous := []Step{{Address: "t1", Status: "Completed", Text: "prepare"}, {}, {}, {}, {Address: "t5", Status: "Completed", Text: "build"}, {Address: "t6", Status: "Completed", Text: "cleanup"}}
+	steps := (&Service{}).Read(t.Context(), row, previous)
+	if len(steps) != 6 || steps[0].Text != "prepare" || steps[4].Text != "build" || steps[5].Text != "cleanup" {
+		t.Fatal(steps)
+	}
+	for _, step := range steps[1:4] {
+		if step.Problem != "Terminal output unavailable" || step.Address != "" {
+			t.Fatalf("exposed a different task, run or project: %+v", step)
+		}
+	}
+}
+
+func TestTaskHistoryBoundedAndReset(t *testing.T) {
+	e := &engine{doc: snapshot{Tasks: make(map[string]progress)}}
+	for i := range 200 {
+		address := fmt.Sprintf("t%d", i)
+		e.record("build", progress{State: "Running", Address: address}, commandStep{Address: address, Announcement: strings.Repeat("界", 1200)})
+	}
+	e.record("build", progress{State: "Completed"})
+	p := e.doc.Tasks["build"]
+	if !p.Omitted || len(p.Steps) > 64 || p.Steps[len(p.Steps)-1].Address != "t199" || !utf8.ValidString(p.Steps[0].Announcement) {
+		t.Fatal("missing last step, omitted-command warning or invalid Unicode")
+	}
+	e.record("build", progress{State: "Running", Address: "t200"}, commandStep{Address: "t200", Announcement: "rebuild"})
+	p = e.doc.Tasks["build"]
+	if p.Omitted || len(p.Steps) != 1 || p.Steps[0].Announcement != "rebuild" {
+		t.Fatal("new execution retained previous commands")
+	}
+	for i := range 150 {
+		e.record(fmt.Sprintf("task%d", i), progress{State: "Running"}, commandStep{Announcement: strings.Repeat("<", 3000)})
+	}
+	data, err := json.Marshal(e.doc)
+	if err != nil || len(data) >= 1<<20 {
+		t.Fatalf("Core document too large: %d bytes, %v", len(data), err)
+	}
+}
+
+func TestReadinessFailurePreservesStepsAndBlocksDependent(t *testing.T) {
+	e := &engine{doc: snapshot{Tasks: make(map[string]progress)}}
+	e.record("api", progress{State: "Waiting", Detail: "Waiting for db, build"})
+	e.record("db", progress{State: "Starting", Address: "t1"}, commandStep{Address: "t1", Announcement: "serve"})
+	e.record("db", progress{State: "Timed out", Detail: "Readiness check timed out after 2s"})
+	e.record("db", progress{State: "Failed"})
+	e.record("api", progress{State: "Blocked", Detail: "db"})
+	db, api := e.doc.Tasks["db"], e.doc.Tasks["api"]
+	if db.State != "Timed out" || len(db.Steps) != 1 || db.Address != "t1" || api.Detail != "Blocked by db: Readiness check timed out after 2s" || len(api.Steps) != 0 {
+		t.Fatalf("db=%+v api=%+v", db, api)
+	}
+}

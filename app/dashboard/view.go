@@ -56,13 +56,16 @@ func pair(left, right string, width int) string {
 }
 
 func (m *Model) header() string {
+	if m.showOutput {
+		row := m.rows[m.selected]
+		light, status := m.status(row)
+		return pair(accent.Render("HCR")+"  "+singleLine(row.Root), light+" "+status, m.width)
+	}
 	state := "Connecting…"
 	if m.connected {
 		live := 0
-		for _, row := range m.rows {
-			if row.Live {
-				live++
-			}
+		for _, group := range m.groups {
+			live += group.live
 		}
 		state = good.Render(fmt.Sprintf("● %d live", live))
 	} else if m.listErr != nil {
@@ -136,30 +139,106 @@ func (m *Model) card(row runner.Row, width int, focused bool) [cardHeight]string
 	}
 }
 
+func (m *Model) tabs() string {
+	if m.width < 21 {
+		return accent.Render(scopeNames[m.scope]) + muted.Render("  Tab")
+	}
+	var tabs strings.Builder
+	for i, name := range scopeNames {
+		if i != 0 {
+			tabs.WriteString("  ")
+		}
+		if scope(i) == m.scope {
+			tabs.WriteString(accent.Render("[" + name + "]"))
+		} else {
+			tabs.WriteString(muted.Render(name))
+		}
+	}
+	if m.width >= 35 {
+		tabs.WriteString(muted.Render("    Tab switch"))
+	}
+	return tabs.String()
+}
+
+func (m *Model) projectTitle(group projectGroup, firstOther bool) string {
+	name := singleLine(filepath.Base(group.root))
+	title := name + "  " + muted.Render(singleLine(group.root))
+	if group.root == m.service.Root() {
+		if m.scope == globalActive {
+			title = name + "  " + muted.Render("here")
+		} else {
+			title = "Current project · " + name
+		}
+	} else if m.scope == allProjects && firstOther {
+		title = "Other projects · " + name
+	}
+	count := ""
+	if m.connected {
+		if group.live > 0 {
+			count = good.Render(fmt.Sprintf("● %d running", group.live))
+		}
+		if group.pending > 0 {
+			count += accent.Render(fmt.Sprintf("  %d pending", group.pending))
+		}
+	}
+	return pair(strong.Render(title), count, m.width)
+}
+
 func (m *Model) grid(height int) []string {
 	if len(m.rows) == 0 {
 		if !m.connected {
 			return nil
 		}
-		return []string{strong.Render("No running HCR tasks."), muted.Render("Open HCR in a project with a Taskfile to start tasks.")}
+		switch m.scope {
+		case localProject:
+			return []string{"No tasks in this project.", muted.Render("Open HCR in a directory with a Taskfile.")}
+		case globalActive:
+			return []string{"No running or pending HCR tasks in this Core session."}
+		default:
+			return []string{strong.Render("No running HCR tasks."), muted.Render("Open HCR in a project with a Taskfile to start tasks.")}
+		}
 	}
-	if height < cardHeight || m.width < 20 {
+	if height <= cardHeight || m.width < 20 {
 		row := m.rows[m.selected]
 		light, status := m.status(row)
 		return []string{light + " " + accent.Render(singleLine(row.ID)) + "  " + status, singleLine(row.Description)}
 	}
 	cols := m.columns()
 	width := min(42, (m.width-cols+1)/cols)
-	visible := height / cardHeight
-	first := max(0, m.selected/cols-visible+1) * cols
-	last := min(len(m.rows), first+visible*cols)
+	first := m.selectedBand()
+	used := cardHeight + 1
+	for first > 0 {
+		used += cardHeight
+		if m.bands[first-1].group != m.bands[first].group {
+			used++
+		}
+		if used > height {
+			break
+		}
+		first--
+	}
 	lines := make([]string, 0, height)
-	for start := first; start < last; start += cols {
+	firstOther := true
+	for i := first; i < len(m.bands); i++ {
+		row := m.bands[i]
+		if len(lines) == height {
+			break
+		}
+		if i == first || row.group != m.bands[i-1].group {
+			group := m.groups[row.group]
+			lines = append(lines, m.projectTitle(group, firstOther))
+			if group.root != m.service.Root() {
+				firstOther = false
+			}
+		}
+		if len(lines)+cardHeight > height {
+			break
+		}
 		var band [cardHeight]strings.Builder
-		for i := start; i < min(start+cols, last); i++ {
+		for i := row.first; i < row.end; i++ {
 			card := m.card(m.rows[i], width, i == m.selected)
 			for j, part := range card {
-				if i > start {
+				if i > row.first {
 					band[j].WriteByte(' ')
 				}
 				band[j].WriteString(part)
@@ -186,12 +265,15 @@ func (m *Model) footer() []string {
 	if len(m.rows) > 0 {
 		row := m.rows[m.selected]
 		if m.showOutput {
-			keys = "Esc cards   ↑↓/kj scroll   G tail   "
+			if summary := outputSummary(row); summary != "" {
+				lines = append(lines, strings.Split(ansi.Wordwrap(summary, max(1, m.width), ""), "\n")...)
+			}
+			keys = "Esc cards   ↑↓/kj scroll   g top   G tail   "
 		} else {
 			lines = append(lines, pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Root), muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows))), m.width))
-			keys = "←↓↑→ / hjkl move   Enter logs   "
+			keys = "←↓↑→/hjkl move   Enter logs   "
 		}
-		if row.Detail != "" {
+		if !m.showOutput && row.Detail != "" {
 			lines = append(lines, singleLine(row.Detail))
 		}
 		if m.connected && !m.syncing {
@@ -207,8 +289,8 @@ func (m *Model) footer() []string {
 				if row.Local {
 					keys += "R restart   "
 				}
-				if m.hasProject() {
-					keys += "d down here   "
+				if m.canDown() {
+					keys += "d stop local project   "
 				}
 			}
 		}
@@ -217,26 +299,107 @@ func (m *Model) footer() []string {
 	return append(lines, strings.Split(ansi.Wordwrap(muted.Render(keys), max(1, m.width), ""), "\n")...)
 }
 
+func outputSummary(row runner.Row) string {
+	detail := singleLine(row.Detail)
+	var result string
+	style := warning
+	switch row.Status {
+	case "Completed":
+		result, style = "✓ Task completed successfully", good
+	case "Ready":
+		result, style = "✓ Readiness check passed", good
+	case "Failed":
+		result = "✗ Task failed"
+		if detail == "Task failed" {
+			detail = ""
+		}
+	case "Timed out":
+		result = "✗ Timed out"
+	case "Blocked":
+		result = "Task could not start"
+	case "Stopped":
+		result = "Task stopped"
+	default:
+		return detail
+	}
+	if detail != "" {
+		result += " · " + detail
+	}
+	return style.Render(result)
+}
+
+func (m *Model) formatOutput() {
+	m.logs = nil
+	width := max(1, m.width)
+	for _, step := range m.steps {
+		title := strings.ReplaceAll(clean(step.Announcement), "\t", "    ")
+		if title != "" {
+			state := singleLine(step.Address)
+			switch step.Status {
+			case "Completed":
+				state += good.Render("  ✓")
+			case "Running":
+				state += good.Render("  ●")
+			case "Failed", "Stopped":
+				state += warning.Render("  ✗ " + singleLine(step.Detail))
+			}
+			parts := strings.Split(ansi.Hardwrap(title, width, true), "\n")
+			for i, part := range parts {
+				line := good.Render(part)
+				if i == 0 && state != "" {
+					if ansi.StringWidth(part)+ansi.StringWidth(state)+2 <= width {
+						line = pair(line, state, width)
+					} else {
+						m.logs = append(m.logs, line)
+						line = state
+					}
+				}
+				m.logs = append(m.logs, line)
+			}
+		}
+		if text := strings.TrimRight(clean(step.Text), "\n"); text != "" {
+			text = strings.ReplaceAll(text, "\t", "    ")
+			m.logs = append(m.logs, strings.Split(ansi.Hardwrap(text, width, true), "\n")...)
+		}
+		if step.Problem != "" {
+			m.logs = append(m.logs, warning.Render(singleLine(step.Problem)))
+		}
+	}
+	if len(m.logs) == 0 && len(m.steps) != 0 {
+		m.logs = []string{"No output yet."}
+	}
+	m.scroll = min(m.scroll, max(0, len(m.logs)-m.outputHeight()))
+}
+
 func (m *Model) outputHeight() int {
 	return max(1, m.height-len(m.footer())-2)
 }
 
 func (m *Model) outputLines(height int) []string {
 	row := m.rows[m.selected]
-	_, status := m.status(row)
-	lines := []string{pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Root), status+"  "+singleLine(row.Address), m.width)}
-	if row.Address == "" {
-		return append(lines, "No terminal output. Press Esc to return to cards.")
+	mode := ""
+	if m.paused {
+		mode = warning.Render("Paused")
+	} else if row.Live && m.connected {
+		mode = good.Render("● LIVE")
+	}
+	lines := []string{pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Description), mode, m.width)}
+	if !row.HasOutput() {
+		switch {
+		case row.Pending:
+			return lines
+		case row.Status == "Not started":
+			return append(lines, "No execution yet. Press Esc to return to cards.")
+		default:
+			return append(lines, "No commands were executed.")
+		}
 	}
 	if len(m.logs) == 0 {
 		return append(lines, "Loading output…")
 	}
 	count := max(0, height-1)
 	end := len(m.logs) - min(m.scroll, max(0, len(m.logs)-count))
-	for _, line := range m.logs[max(0, end-count):end] {
-		lines = append(lines, strings.ReplaceAll(line, "\t", "    "))
-	}
-	return lines
+	return append(lines, m.logs[max(0, end-count):end]...)
 }
 
 func (m *Model) View() tea.View {
@@ -246,7 +409,10 @@ func (m *Model) View() tea.View {
 	}
 	footer := m.footer()
 	lines := []string{m.header()}
-	height := max(1, m.height-len(footer)-1)
+	if !m.showOutput {
+		lines = append(lines, m.tabs())
+	}
+	height := max(1, m.height-len(footer)-len(lines))
 	var body []string
 	if m.showOutput {
 		body = m.outputLines(height)

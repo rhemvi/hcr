@@ -61,6 +61,27 @@ func taskExecutor(t *testing.T, body string, includes ...string) (*Executor, *re
 	return e, engine
 }
 
+func TestEngineCommandAnnouncements(t *testing.T) {
+	e, engine := taskExecutor(t, `tasks:
+  deploy:
+    label: Deploy
+    vars:
+      TOKEN: {value: private, secret: true}
+    cmds:
+      - echo {{.TOKEN}}
+      - {cmd: hidden, silent: true}
+`)
+	if err := e.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Run(t.Context(), &Call{Task: "deploy"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(engine.commands) != 2 || engine.commands[0].Announcement != "task: [Deploy] echo *****" || engine.commands[1].Announcement != "" {
+		t.Fatalf("unexpected announcements: %v", engine.commands)
+	}
+}
+
 func TestReadyIncludedTask(t *testing.T) {
 	e, engine := taskExecutor(t, `includes:
   app:

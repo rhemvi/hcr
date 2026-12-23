@@ -22,6 +22,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 	}
 	if cmd.Deferred {
 		t, err := e.spawn(ctx, cmd, deferred)
+		e.update(cmd.Task, progress{}, commandStep{Announcement: cmd.Announcement, Address: t.Address})
 		if err != nil {
 			return err
 		}
@@ -35,14 +36,19 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		}
 	}
 	if err != nil {
+		e.update(cmd.Task, progress{State: "Failed", Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
 		return err
 	}
 	created := term.Labels[runLabel] == e.run
 	if !created && !cmd.Final {
 		return nil
 	}
+	var steps []commandStep
+	if created {
+		steps = []commandStep{{Announcement: cmd.Announcement, Address: term.Address}}
+	}
 	if cmd.Ready != nil {
-		e.update(cmd.Task, progress{State: "Starting", Address: term.Address, Detail: "Checking readiness"})
+		e.update(cmd.Task, progress{State: "Starting", Address: term.Address, Detail: "Checking readiness"}, steps...)
 		err = e.awaitReady(ctx, term, cmd)
 		if err == nil {
 			e.update(cmd.Task, progress{State: "Ready", Address: term.Address})
@@ -52,13 +58,16 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 			err = errors.Join(err, e.cleanup(term.Address))
 		}
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			detail := fmt.Sprintf("Not ready after %s", cmd.Ready.Timeout)
+			detail := fmt.Sprintf("Readiness check timed out after %s", cmd.Ready.Timeout)
+			if cmd.Ready.TCP != "" {
+				detail += " · TCP " + cmd.Ready.TCP
+			}
 			e.update(cmd.Task, progress{State: "Timed out", Address: term.Address, Detail: detail})
 			return fmt.Errorf("%s: %s: %w", cmd.Task, detail, err)
 		}
 		return err
 	}
-	e.update(cmd.Task, progress{State: "Running", Address: term.Address})
+	e.update(cmd.Task, progress{State: "Running", Address: term.Address}, steps...)
 	err = e.follow(ctx, term, cmd.Stdout)
 	if ctx.Err() != nil && created {
 		return errors.Join(ctx.Err(), e.cleanup(term.Address))

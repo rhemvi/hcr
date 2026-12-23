@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,7 +20,7 @@ type Service interface {
 	Stop(context.Context, runner.Row) error
 	Restart(context.Context, runner.Row) error
 	Down(context.Context) error
-	Read(context.Context, runner.Row) (string, error)
+	Read(context.Context, runner.Row, []runner.Step) []runner.Step
 	Attach(context.Context, runner.Row, *os.File, io.Writer) error
 }
 
@@ -29,7 +29,12 @@ type Model struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	socket        string
+	scope         scope
+	all           []runner.Row
+	active        []runner.Row
 	rows          []runner.Row
+	groups        []projectGroup
+	bands         []cardBand
 	selected      int
 	width, height int
 
@@ -44,8 +49,11 @@ type Model struct {
 
 	showOutput bool
 	cancelRead context.CancelFunc
+	steps      []runner.Step
 	logs       []string
 	scroll     int
+	paused     bool
+	complete   bool
 }
 
 type poll uint64
@@ -57,16 +65,17 @@ type listed struct {
 }
 
 type output struct {
-	ctx  context.Context
-	text string
-	err  error
+	ctx   context.Context
+	steps []runner.Step
 }
 
 type changed struct{ err error }
 
 func New(service Service, socket string) *Model {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Model{service: service, ctx: ctx, cancel: cancel, socket: socket, rows: service.Commands()}
+	m := &Model{service: service, ctx: ctx, cancel: cancel, socket: socket}
+	m.setRows(service.Commands())
+	return m
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -100,26 +109,7 @@ func (m *Model) applyList(msg listed) tea.Cmd {
 		m.stopRead()
 		return next
 	}
-	if len(m.rows) > 0 {
-		previous := m.rows[m.selected]
-		found := false
-		for i, row := range msg.rows {
-			if row.Root == previous.Root && row.ID == previous.ID {
-				m.selected = i
-				found = true
-				if row.Address != previous.Address {
-					m.resetLogs()
-				}
-				break
-			}
-		}
-		if !found {
-			m.selected = max(0, min(m.selected, len(msg.rows)-1))
-			m.showOutput = false
-			m.resetLogs()
-		}
-	}
-	m.rows = msg.rows
+	m.setRows(msg.rows)
 	return tea.Batch(next, m.readOutput())
 }
 
@@ -131,25 +121,25 @@ func (m *Model) stopRead() {
 }
 
 func (m *Model) resetLogs() {
-	m.logs = nil
+	m.steps, m.logs = nil, nil
 	m.scroll = 0
+	m.paused, m.complete = false, false
 	m.stopRead()
 }
 
 func (m *Model) readOutput() tea.Cmd {
-	if !m.showOutput || !m.connected || m.cancelRead != nil || m.syncing {
+	if !m.showOutput || !m.connected || m.cancelRead != nil || m.syncing || m.paused || m.complete {
 		return nil
 	}
 	row := m.rows[m.selected]
-	if row.Address == "" {
+	if !row.HasOutput() {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancelRead = cancel
-	service := m.service
+	service, previous := m.service, m.steps
 	return func() tea.Msg {
-		text, err := service.Read(ctx, row)
-		return output{ctx, text, err}
+		return output{ctx, service.Read(ctx, row, previous)}
 	}
 }
 
@@ -157,6 +147,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.layout()
+		if m.showOutput {
+			m.formatOutput()
+		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg.String())
 	case poll:
@@ -168,13 +162,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case output:
 		if msg.ctx.Err() == nil {
 			m.stopRead()
-			text := strings.TrimRight(clean(msg.text), "\n")
-			if msg.err != nil {
-				text = "Cannot read output: " + singleLine(msg.err.Error())
-			} else if text == "" {
-				text = "No output yet."
+			if m.logs == nil || !slices.Equal(m.steps, msg.steps) {
+				m.steps = msg.steps
+				m.formatOutput()
 			}
-			m.logs = strings.Split(text, "\n")
+			m.complete = !slices.ContainsFunc(msg.steps, func(step runner.Step) bool {
+				return step.Status == "Running" || step.Address != "" && step.Problem != ""
+			})
 		}
 	case changed:
 		m.pending = false
@@ -201,6 +195,15 @@ func (m *Model) key(key string) tea.Cmd {
 		m.notice = ""
 		return m.refresh()
 	}
+	if !m.showOutput && (key == "tab" || key == "shift+tab") {
+		delta := scope(1)
+		if key == "shift+tab" {
+			delta = -1
+		}
+		m.scope = (m.scope + delta + scope(len(scopeNames))) % scope(len(scopeNames))
+		m.filter(true)
+		return nil
+	}
 	if len(m.rows) == 0 || m.ctx.Err() != nil {
 		return nil
 	}
@@ -212,33 +215,38 @@ func (m *Model) key(key string) tea.Cmd {
 		case "esc", "enter":
 			m.showOutput = false
 			m.resetLogs()
-		case "k", "up":
-			m.scroll = min(m.scroll+1, max(0, len(m.logs)-m.outputHeight()))
+		case "g", "home", "k", "up":
+			if len(m.logs) == 0 {
+				return nil
+			}
+			m.paused = true
+			m.stopRead()
+			top := max(0, len(m.logs)-m.outputHeight())
+			m.scroll = min(m.scroll+1, top)
+			if key == "g" || key == "home" {
+				m.scroll = top
+			}
 		case "j", "down":
 			m.scroll = max(0, m.scroll-1)
+			if m.scroll > 0 {
+				return nil
+			}
+			fallthrough
 		case "G", "end":
-			m.scroll = 0
+			m.scroll, m.paused = 0, false
+			return m.readOutput()
 		}
 		return nil
 	}
-	columns := m.columns()
 	switch key {
 	case "left", "h":
-		if m.selected%columns > 0 {
-			m.selected--
-		}
+		m.move(-1, 0)
 	case "right", "l":
-		if m.selected%columns < columns-1 && m.selected+1 < len(m.rows) {
-			m.selected++
-		}
+		m.move(1, 0)
 	case "up", "k":
-		if m.selected >= columns {
-			m.selected -= columns
-		}
+		m.move(0, -1)
 	case "down", "j":
-		if (m.selected/columns+1)*columns < len(m.rows) {
-			m.selected = min(m.selected+columns, len(m.rows)-1)
-		}
+		m.move(0, 1)
 	case "enter":
 		m.showOutput = true
 		return m.readOutput()
@@ -248,14 +256,8 @@ func (m *Model) key(key string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) hasProject() bool {
-	root := m.service.Root()
-	for _, row := range m.rows {
-		if row.Root == root {
-			return true
-		}
-	}
-	return false
+func (m *Model) canDown() bool {
+	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].root == m.service.Root()
 }
 
 func (m *Model) action(key string) tea.Cmd {
@@ -267,7 +269,7 @@ func (m *Model) action(key string) tea.Cmd {
 	switch {
 	case key == "a" && row.Live && row.Address != "":
 		cmd = tea.Exec(&attachment{ctx: m.ctx, service: service, row: row}, func(err error) tea.Msg { return changed{err} })
-	case key == "d" && m.hasProject():
+	case key == "d" && m.canDown():
 		cmd = func() tea.Msg { return changed{service.Down(context.Background())} }
 	case key == "s" && (row.Live || row.Pending):
 		cmd = func() tea.Msg { return changed{service.Stop(context.Background(), row)} }

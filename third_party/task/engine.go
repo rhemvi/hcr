@@ -2,10 +2,12 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	taskerrors "github.com/go-task/task/v3/errors"
 	"github.com/go-task/task/v3/internal/execext"
 	"github.com/go-task/task/v3/taskfile/ast"
 )
@@ -17,6 +19,7 @@ type Engine interface {
 
 type Command struct {
 	Task                string
+	Announcement        string `json:"-"`
 	Script              string
 	Dir                 string
 	Env                 []string
@@ -100,9 +103,24 @@ func (e *Executor) finishTask(ctx context.Context, name string, blocked bool, er
 	case ctx.Err() != nil:
 		e.Engine.State(name, "stopped", ctx.Err().Error())
 	case blocked:
-		e.Engine.State(name, "blocked", err.Error())
+		var dependency string
+		if run, ok := errors.AsType[*taskerrors.TaskRunError](err); ok {
+			dependency = run.TaskName
+		} else if timeout, ok := errors.AsType[*taskerrors.TaskTimeoutError](err); ok {
+			dependency = timeout.TaskName
+		}
+		e.Engine.State(name, "blocked", dependency)
 	case err != nil:
-		e.Engine.State(name, "failed", err.Error())
+		detail := "Task failed"
+		switch failure := err.(type) {
+		case *taskerrors.TaskMissingRequiredVarsError:
+			detail = failure.Error()
+		case *taskerrors.TaskTimeoutError:
+			detail = failure.Error()
+		case *taskerrors.TaskRunError:
+			detail = "Nested task failed: " + failure.TaskName
+		}
+		e.Engine.State(name, "failed", detail)
 	default:
 		e.Engine.State(name, "completed", "")
 	}

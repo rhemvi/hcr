@@ -464,8 +464,10 @@ func (e *Executor) runCommand(ctx context.Context, t *ast.Task, call *Call, i in
 			return nil
 		}
 
+		var announcement string
 		if e.Verbose || (!call.Silent && !cmd.Silent && !t.IsSilent() && !e.Taskfile.Silent && !e.Silent) {
-			e.Logger.Errf(logger.Green, "task: [%s] %s\n", t.Name(), cmd.LogCmd)
+			announcement = fmt.Sprintf("task: [%s] %s", t.Name(), cmd.LogCmd)
+			e.Logger.Errf(logger.Green, "%s\n", announcement)
 		}
 
 		if e.Dry {
@@ -484,18 +486,19 @@ func (e *Executor) runCommand(ctx context.Context, t *ast.Task, call *Call, i in
 		stdOut, stdErr, closer := outputWrapper.WrapWriter(e.Stdout, e.Stderr, t.Prefix, outputTemplater)
 
 		command := Command{
-			Task:        t.FullName,
-			Script:      cmd.Cmd,
-			Dir:         t.Dir,
-			Env:         env.Get(t),
-			PosixOpts:   slicesext.UniqueJoin(e.Taskfile.Set, t.Set, cmd.Set),
-			BashOpts:    slicesext.UniqueJoin(e.Taskfile.Shopt, t.Shopt, cmd.Shopt),
-			Stdout:      stdOut,
-			Stderr:      stdErr,
-			Coreutils:   string(e.coreutils),
-			Final:       final,
-			Deferred:    cmd.Defer,
-			Interactive: t.Interactive,
+			Task:         t.FullName,
+			Announcement: announcement,
+			Script:       cmd.Cmd,
+			Dir:          t.Dir,
+			Env:          env.Get(t),
+			PosixOpts:    slicesext.UniqueJoin(e.Taskfile.Set, t.Set, cmd.Set),
+			BashOpts:     slicesext.UniqueJoin(e.Taskfile.Shopt, t.Shopt, cmd.Shopt),
+			Stdout:       stdOut,
+			Stderr:       stdErr,
+			Coreutils:    string(e.coreutils),
+			Final:        final,
+			Deferred:     cmd.Defer,
+			Interactive:  t.Interactive,
 		}
 		if final {
 			command.Ready = t.Ready

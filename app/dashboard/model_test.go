@@ -47,13 +47,14 @@ func (s *tasks) List(ctx context.Context) ([]runner.Row, error) {
 	return slices.Clone(s.rows), s.listErr
 }
 
-func (s *tasks) Read(ctx context.Context, row runner.Row) (string, error) {
+func (s *tasks) Read(ctx context.Context, row runner.Row, _ []runner.Step) []runner.Step {
 	s.readCtx = ctx
 	s.reads = append(s.reads, row.Address)
-	if s.logs != "" {
-		return s.logs, nil
+	text := s.logs
+	if text == "" {
+		text = "logs for " + row.Address
 	}
-	return "logs for " + row.Address, nil
+	return []runner.Step{{Address: row.Address, Status: "Running", Text: text}}
 }
 
 func (s *tasks) record(ctx context.Context, name string, row runner.Row) error {
@@ -130,10 +131,94 @@ func TestCardNavigationAndOwnedStop(t *testing.T) {
 	if s.requests[1].name != "down" {
 		t.Fatal(s.requests)
 	}
-	m.key("left")
+	m.key("up")
 	m.Update(m.key("R")())
 	if s.requests[2] != (request{"restart", api}) {
 		t.Fatal(s.requests)
+	}
+}
+
+func TestProjectViewsAndScopedActions(t *testing.T) {
+	waiting := runner.Row{Root: "/work/payments", ID: "worker", Pending: true, Status: "Waiting"}
+	finished := runner.Row{Root: elsewhere.Root, ID: "migrate", Status: "Completed"}
+	s := &tasks{rows: []runner.Row{web, api, waiting, elsewhere, finished}}
+	m := setup(s)
+	m.Update(tea.WindowSizeMsg{Width: 96, Height: 32})
+	check := func(want ...string) {
+		t.Helper()
+		view := ansi.Strip(m.View().Content)
+		for _, label := range want {
+			if !strings.Contains(view, label) {
+				t.Fatalf("missing %q:\n%s", label, view)
+			}
+		}
+	}
+	check("[All]", "Current project · demo", "Other projects · elsewhere", "payments", "1 pending", "2 live", "d stop local project")
+	m.key("l")
+	m.key("tab")
+	check("[Local]", "web", "1 live")
+	if m.rows[m.selected] != api || strings.Contains(m.View().Content, "elsewhere") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	check("[Global]", "2 live", "1 pending")
+	if !slices.Equal(m.rows, []runner.Row{api, elsewhere, waiting}) || m.key("d") != nil || strings.Contains(m.View().Content, "stop local project") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("right")
+	m.key("down")
+	m.key("l")
+	if m.rows[m.selected] != elsewhere || m.key("R") != nil {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	check("[All]", "migrate")
+	if m.rows[m.selected] != elsewhere {
+		t.Fatal("lost selected project on switch")
+	}
+	m.key("shift+tab")
+	m.Update(m.key("enter")())
+	m.key("tab")
+	check("logs for t5")
+	s.rows = []runner.Row{web, waiting}
+	m.Update(m.key("r")())
+	check("[Global]", "worker")
+	if m.showOutput || strings.Contains(m.View().Content, "logs for t5") {
+		t.Fatal(m.View().Content)
+	}
+	m.Update(m.key("s")())
+	if !slices.Equal(s.requests, []request{{"stop", waiting}}) {
+		t.Fatal(s.requests)
+	}
+}
+
+func TestEmptyProjectSwitchAndGroupScrolling(t *testing.T) {
+	s := &tasks{rows: []runner.Row{elsewhere, {Root: "/work/other", ID: "cache", Address: "t9", Live: true, Status: "Running"}}}
+	m := setup(s)
+	m.key("tab")
+	if !strings.Contains(m.View().Content, "No tasks in this project") || m.key("s") != nil {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 13})
+	m.key("j")
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "cache") || !strings.Contains(view, "t9") || strings.Contains(view, "t5") {
+		t.Fatal(view)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 22})
+	m.key("k")
+	if m.rows[m.selected] != elsewhere {
+		t.Fatal(m.View().Content)
+	}
+	s.rows = []runner.Row{web}
+	m.Update(m.key("r")())
+	if !strings.Contains(m.View().Content, "No running or pending") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	if !strings.Contains(m.View().Content, "web") {
+		t.Fatal(m.View().Content)
 	}
 }
 
@@ -314,6 +399,51 @@ func TestInteractiveAttachReturnsToDashboard(t *testing.T) {
 	}
 	if !strings.Contains(m.View().Content, "Stopped") || !strings.Contains(m.View().Content, "attach failed") {
 		t.Fatal(m.View().Content)
+	}
+}
+
+func TestOutputPauseWhileLive(t *testing.T) {
+	s := &tasks{rows: []runner.Row{api}, logs: "first\n" + strings.Repeat("middle\n", 25) + "last"}
+	m := setup(s)
+	m.Update(m.key("enter")())
+	s.logs = "later"
+	pending := m.readOutput()()
+	m.key("g")
+	m.Update(pending)
+	m.Update(m.key("r")())
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "first") || !strings.Contains(view, "Paused") || strings.Contains(view, "later") {
+		t.Fatal(view)
+	}
+	m.Update(m.key("G")())
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "later") || strings.Contains(view, "Paused") {
+		t.Fatal(view)
+	}
+}
+
+func TestOutputShowsSilentBuildAndFailedStep(t *testing.T) {
+	row := web
+	row.Address, row.Status, row.Detail = "t2", "Failed", "Exit code 3"
+	m := setup(&tasks{rows: []runner.Row{row}})
+	m.key("enter")
+	m.Update(output{ctx: t.Context(), steps: []runner.Step{
+		{Announcement: "task: [web] mkdir -p .bin", Address: "t1", Status: "Completed"},
+		{Announcement: "task: [web] go build .", Address: "t2", Status: "Failed", Detail: "Exit code 3", Text: "main.go:1: bad import"},
+	}})
+	view := ansi.Strip(m.View().Content)
+	for _, want := range []string{"mkdir -p .bin", "t1  ✓", "go build .", "t2  ✗", "main.go:1: bad import", "Task failed · Exit code 3"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q: %s", want, view)
+		}
+	}
+	m.key("esc")
+	row.Address, row.Status, row.Detail = "", "Blocked", "Blocked by db: Readiness check timed out after 1s"
+	m = setup(&tasks{rows: []runner.Row{row}})
+	if m.key("enter") != nil {
+		t.Fatal("blocked task tried to read a terminal")
+	}
+	view = ansi.Strip(m.View().Content)
+	if !strings.Contains(view, "No commands were executed") || !strings.Contains(view, "Blocked by db") || !strings.Contains(view, "timed out") {
+		t.Fatal(view)
 	}
 }
 

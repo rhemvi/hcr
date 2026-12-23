@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-task/task/v3"
 	taskcli "github.com/go-task/task/v3/cli"
@@ -32,21 +33,29 @@ type snapshot struct {
 	Cancel bool                `json:"cancel,omitempty"`
 }
 
+type commandStep struct {
+	Announcement string `json:"announcement,omitempty"`
+	Address      string `json:"address,omitempty"`
+}
+
 type progress struct {
-	State   string `json:"state"`
-	Address string `json:"address,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	State   string        `json:"state"`
+	Address string        `json:"address,omitempty"`
+	Detail  string        `json:"detail,omitempty"`
+	Steps   []commandStep `json:"steps,omitempty"`
+	Omitted bool          `json:"omitted,omitempty"`
 	run     string
 }
 
 type engine struct {
 	*Service
-	run     string
-	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	mu      sync.Mutex
-	doc     snapshot
-	version uint64
+	run       string
+	ctx       context.Context
+	cancel    context.CancelCauseFunc
+	mu        sync.Mutex
+	doc       snapshot
+	version   uint64
+	stepBytes int
 }
 
 func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, error) {
@@ -175,29 +184,92 @@ func (e *engine) watchCancellation(ctx context.Context) {
 	}
 }
 
-func (e *engine) update(id string, p progress) {
+func bounded(text string) string {
+	if len(text) <= 2048 {
+		return text
+	}
+	end := 2048
+	for !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end] + "…"
+}
+
+func (step commandStep) size() int {
+	return 64 + 6*(len(step.Announcement)+len(step.Address))
+}
+
+// Reserve room for task states within Core's 1 MiB document, even with JSON escaping.
+func (e *engine) trimSteps() {
+	for e.stepBytes > 768<<10 {
+		var longest string
+		for id, p := range e.doc.Tasks {
+			if len(p.Steps) > len(e.doc.Tasks[longest].Steps) {
+				longest = id
+			}
+		}
+		p := e.doc.Tasks[longest]
+		e.stepBytes -= p.Steps[0].size()
+		p.Steps, p.Omitted = p.Steps[1:], true
+		e.doc.Tasks[longest] = p
+	}
+}
+
+func (e *engine) update(id string, p progress, steps ...commandStep) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !e.record(id, p, steps...) {
+		return
+	}
+	if err := e.publish(e.ctx); err != nil {
+		e.cancel(err)
+	}
+}
+
+func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 	prior := e.doc.Tasks[id]
-	if p.Address == "" && p.State != "Waiting" {
+	if p.State == "Waiting" || len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" {
+		for _, step := range prior.Steps {
+			e.stepBytes -= step.size()
+		}
+		prior = progress{}
+	}
+	if p.State == "" {
+		p = prior
+	}
+	if p.Address == "" {
 		p.Address = prior.Address
 	}
-	if prior.State == "Timed out" || prior.State == "Ready" && p.State == "Completed" {
-		return
+	if len(steps) == 0 && (prior.State == "Timed out" || prior.State == "Ready" && p.State == "Completed" || prior.State == "Failed" && p.State == "Failed") {
+		return false
 	}
 	if prior.State == "Starting" && p.State == "Failed" {
 		p.Detail = "Exited before readiness"
 	}
-	if prior.State == "Waiting" && p.State == "Blocked" {
-		p.Detail = "Blocked by " + strings.TrimPrefix(prior.Detail, "Waiting for ")
+	if p.State == "Blocked" {
+		dependency := p.Detail
+		if dependency == "" {
+			dependency = strings.TrimPrefix(prior.Detail, "Waiting for ")
+		}
+		p.Detail = "Blocked by " + dependency
+		if cause := e.doc.Tasks[dependency]; cause.Detail != "" {
+			p.Detail += ": " + cause.Detail
+		}
 	}
-	if prior == p {
-		return
+	p.Detail = bounded(p.Detail)
+	p.Steps, p.Omitted = prior.Steps, prior.Omitted
+	for _, step := range steps {
+		step.Announcement = bounded(step.Announcement)
+		if len(p.Steps) == 64 {
+			e.stepBytes -= p.Steps[0].size()
+			p.Steps, p.Omitted = p.Steps[1:], true
+		}
+		p.Steps = append(p.Steps, step)
+		e.stepBytes += step.size()
 	}
 	e.doc.Tasks[id] = p
-	if err := e.publish(e.ctx); err != nil {
-		e.cancel(err)
-	}
+	e.trimSteps()
+	return true
 }
 
 func (e *engine) State(name, state, detail string) {
@@ -205,13 +277,13 @@ func (e *engine) State(name, state, detail string) {
 	case "waiting":
 		e.update(name, progress{State: "Waiting", Detail: "Waiting for " + detail})
 	case "blocked":
-		e.update(name, progress{State: "Blocked", Detail: "Dependency failed"})
+		e.update(name, progress{State: "Blocked", Detail: detail})
 	case "stopped":
 		e.update(name, progress{State: "Stopped"})
 	case "completed":
 		e.update(name, progress{State: "Completed"})
 	case "failed":
-		e.update(name, progress{State: "Failed", Detail: "Task failed"})
+		e.update(name, progress{State: "Failed", Detail: detail})
 	}
 }
 

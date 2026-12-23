@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/foundation/core"
@@ -32,16 +33,21 @@ type Service struct {
 	project project.Project
 	client  core.Client
 	binary  string
+
+	historyMu sync.Mutex
+	seen      map[string]bool
+	finished  map[key]progress
 }
 
 type Row struct {
 	Root, ID, Description, Address, Status, Detail string
 	Live, Local, Pending                           bool
 	run                                            string
+	output                                         *taskOutput
 }
 
 func New(p project.Project, client core.Client, binary string) *Service {
-	return &Service{project: p, client: client, binary: binary}
+	return &Service{project: p, client: client, binary: binary, seen: make(map[string]bool), finished: make(map[key]progress)}
 }
 
 func (s *Service) Root() string { return s.project.Root }
@@ -129,62 +135,34 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	}
 	apps := make(map[key]core.Terminal)
 	runs := make(map[string]core.Terminal)
-	var latest core.Terminal
+	byAddress := make(map[string]core.Terminal)
 	for _, t := range records {
 		root := t.Labels[rootLabel]
 		switch t.Labels[roleLabel] {
 		case coordinator:
 			runs[t.Name] = t
-			if root == s.Root() && newer(t, latest) {
-				latest = t
-			}
-		case probe, deferred:
+		case probe:
 			continue
+		case deferred:
+			byAddress[t.Address] = t
 		default:
+			byAddress[t.Address] = t
 			k := key{root, t.Labels[commandLabel]}
 			if (root == s.Root() || t.State == "live") && preferred(t, apps[k]) {
 				apps[k] = t
 			}
 		}
 	}
-	needed := map[string]bool{latest.Name: true}
-	for _, t := range apps {
-		needed[t.Labels[runLabel]] = true
-	}
-	metadata := make(map[key]progress)
-	for run, t := range runs {
-		if !needed[run] && t.State != "live" {
-			continue
-		}
-		var doc snapshot
-		if _, err := s.client.DocGet(ctx, run, &doc); err != nil {
-			return nil, err
-		}
-		for id, step := range doc.Tasks {
-			k := key{t.Labels[rootLabel], id}
-			if old, ok := metadata[k]; ok && !newer(t, runs[old.run]) {
-				continue
-			}
-			step.run = run
-			if !doc.Done && t.State != "live" && (step.State == "Waiting" || step.State == "Starting") {
-				step.State, step.Detail = "Failed", "Orchestrator interrupted"
-			}
-			metadata[k] = step
-		}
+	metadata, err := s.progress(ctx, runs, apps)
+	if err != nil {
+		return nil, err
 	}
 	rows := s.Commands()
 	fill := func(row *Row, k key) {
 		t, step := apps[k], metadata[k]
 		row.Address, row.Live, row.Status, row.run = t.Address, t.State == "live", status(t), t.Labels[runLabel]
-		if t.ExitCode != nil {
-			row.Detail = fmt.Sprintf("Exit code %d", *t.ExitCode)
-		} else if t.Signal != nil {
-			row.Detail = fmt.Sprintf("Signal %d", *t.Signal)
-		}
-		if step.State == "" {
-			return
-		}
-		if step.Address == "" && !row.Live && (t.Address == "" || newer(runs[step.run], t)) {
+		row.Detail = terminalDetail(t)
+		if step.State != "" && step.Address == "" && !row.Live && (t.Address == "" || step.run == row.run || newer(runs[step.run], t)) {
 			row.Address = ""
 			row.run = step.run
 			row.Status, row.Detail = step.State, step.Detail
@@ -193,12 +171,18 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 			switch {
 			case row.Live && (step.State == "Ready" || step.State == "Starting"):
 				row.Status, row.Detail = step.State, step.Detail
-			case !row.Live && (step.State == "Timed out" || step.State == "Failed" && row.Status == "Completed"):
+			case !row.Live && step.State == "Timed out":
 				row.Status, row.Detail = step.State, step.Detail
-			case row.Live && step.State == "Failed":
+			case !row.Live && step.State == "Failed" && row.Status != "Stopped":
+				row.Status = step.State
+				if step.Detail != "Task failed" || row.Detail == "" || t.ExitCode != nil && *t.ExitCode == 0 {
+					row.Detail = step.Detail
+				}
+			case row.Live && (step.State == "Failed" || step.State == "Timed out"):
 				row.Detail = step.Detail
 			}
 		}
+		row.setOutput(step, byAddress)
 	}
 	local := make(map[key]bool, len(rows))
 	for i := range rows {
@@ -226,8 +210,66 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	return rows, nil
 }
 
-func (s *Service) Read(ctx context.Context, row Row) (string, error) {
-	return s.client.Read(ctx, row.Address)
+// Keep the newest finished state per task, including failures with no application terminal.
+func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, apps map[key]core.Terminal) (map[key]progress, error) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
+	for run := range s.seen {
+		if _, ok := runs[run]; !ok {
+			delete(s.seen, run)
+		}
+	}
+	metadata := make(map[key]progress)
+	for k, step := range s.finished {
+		if s.seen[step.run] {
+			metadata[k] = step
+		} else {
+			delete(s.finished, k)
+		}
+	}
+	needed := make(map[string]bool)
+	for _, t := range apps {
+		needed[t.Labels[runLabel]] = true
+	}
+	merge := func(dst map[key]progress, k key, step progress) {
+		old, ok := dst[k]
+		if ok && !newer(runs[step.run], runs[old.run]) {
+			if old.Address != "" && old.Address == step.Address && len(old.Steps) == 0 {
+				old.Steps, old.Omitted = step.Steps, step.Omitted
+				dst[k] = old
+			}
+			return
+		}
+		if step.Address != "" && step.Address == old.Address && len(step.Steps) == 0 {
+			step.Steps, step.Omitted = old.Steps, old.Omitted
+		}
+		dst[k] = step
+	}
+	for run, t := range runs {
+		root := t.Labels[rootLabel]
+		if s.seen[run] || t.State != "live" && root != s.Root() && !needed[run] {
+			continue
+		}
+		var doc snapshot
+		if _, err := s.client.DocGet(ctx, run, &doc); err != nil {
+			return nil, err
+		}
+		for id, step := range doc.Tasks {
+			k := key{root, id}
+			step.run = run
+			if !doc.Done && t.State != "live" && (step.State == "Waiting" || step.State == "Starting") {
+				step.State, step.Detail = "Failed", "Orchestrator interrupted"
+			}
+			if t.State != "live" {
+				merge(s.finished, k, step)
+			}
+			merge(metadata, k, step)
+		}
+		if t.State != "live" {
+			s.seen[run] = true
+		}
+	}
+	return metadata, nil
 }
 
 func (s *Service) Attach(ctx context.Context, row Row, in *os.File, out io.Writer) error {
