@@ -2,6 +2,11 @@
 
 HCR is a terminal dashboard for persistent [Taskfile](https://taskfile.dev/docs/guide) commands. Start a dev server in one project, switch to another, and open `hcr` from any directory to see what’s running. You can read logs, attach to a terminal, or stop a task without going back to the directory where you started it.
 
+> [!IMPORTANT]
+> **HCR is under heavy development.** Commands and behavior may change between [nightly builds](https://github.com/rhemvi/hcr/releases/tag/nightly). We’ll publish the first versioned release once HCR stabilizes.
+
+![HCR dashboard showing tasks in the current storefront project and running services from another project](.github/dashboard.png)
+
 HCR uses the **Task engine** to read `Taskfile.yml`, resolve variables and dependencies, and decide which commands need to run. For **managed runs**, HCR replaces Task’s default command executor with [Herdr Core](https://github.com/herdrdev/herdr-core). Core owns the terminals, so commands keep running when you close the dashboard or the shell that started them.
 
 | Command | Where it runs |
@@ -14,24 +19,32 @@ The dashboard shows tasks managed by HCR in the same local Core session. It does
 
 ## Install
 
-Build from source on Linux with Go 1.26.8 or newer. You don’t need a separate `task` binary.
+### 1. Install Herdr Core (required)
 
-```sh
-git clone https://github.com/rhemvi/hcr.git
-cd hcr
-go build -o .bin/hcr ./app/hcr
-export PATH="$PWD/.bin:$PATH"
-```
-
-The `export` applies to the current shell. To use HCR in new terminals, add the absolute path to `.bin` to your shell’s `PATH` or copy `hcr` to a directory already on it. Keep the executable in place while managed runs are active.
-
-For the dashboard and detached tasks, [install Herdr Core](https://github.com/herdrdev/herdr-core#install) and start it once per session:
+**You must install Herdr Core (`hc`) before using the dashboard or running detached tasks.** Follow the [official Herdr Core installation instructions](https://github.com/herdrdev/herdr-core#install) for your platform, then start the server:
 
 ```sh
 hc server start
 ```
 
 HCR has been tested with `hc` 0.1.23. Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
+
+### 2. Install the HCR nightly build
+
+Download the archive for your platform and `checksums.txt` from the [nightly release](https://github.com/rhemvi/hcr/releases/tag/nightly). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
+
+For example, on Linux amd64, run these commands in an empty directory:
+
+```sh
+nightly=https://github.com/rhemvi/hcr/releases/download/nightly
+curl -fLO "$nightly/hcr_linux_amd64.tar.gz" &&
+  curl -fLO "$nightly/checksums.txt" &&
+  sha256sum --check --ignore-missing checksums.txt &&
+  tar -xzf hcr_linux_amd64.tar.gz hcr &&
+  install -Dm755 hcr "$HOME/.local/bin/hcr"
+```
+
+Make sure `$HOME/.local/bin` is on your `PATH`. Run `hcr --version` to see which commit you installed. Keep the executable in place while managed runs are active.
 
 ## Quick start
 
@@ -184,6 +197,30 @@ HCR reads each terminal’s screen and up to 100 lines of history. It keeps refe
 HCR connects directly to Core’s private Unix socket. `HC_SOCKET` overrides the socket setting in Core’s `config.toml`. Otherwise HCR uses the session selected by `HC_SESSION` (default `default`).
 
 ## Development
+
+### Build from source
+
+Use Go 1.26.8 or newer:
+
+```sh
+git clone https://github.com/rhemvi/hcr.git
+cd hcr
+go build -o .bin/hcr ./app/hcr
+export PATH="$PWD/.bin:$PATH"
+```
+
+### Releases
+
+A push to `master` runs the tests and updates the single `nightly` prerelease. Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+After the tests pass, [GoReleaser](https://github.com/goreleaser/goreleaser) publishes the four archives, SHA256 checksums and a changelog. Both workflows build from the pinned dependencies with `GOWORK=off`. To try packaging locally without publishing, run `GOWORK=off goreleaser release --snapshot --clean`. The archives appear in `dist/`.
+
+### Work on the Task fork
 
 HCR keeps the upstream `github.com/go-task/task/v3` import path. The `replace` directive in `go.mod` pins a commit from [HCR’s Task fork](https://github.com/rhemvi/task/tree/hcr), which provides the shared CLI, execution hooks and `ready` support. A normal build downloads the pinned version automatically.
 

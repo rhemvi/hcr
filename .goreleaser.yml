@@ -1,0 +1,34 @@
+version: 2
+project_name: hcr
+
+git:
+  ignore_tags:
+    - nightly
+
+builds:
+  - main: ./app/hcr
+    binary: hcr
+    env:
+      - CGO_ENABLED=0
+      - GOWORK=off
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -mod=readonly]
+    ldflags:
+      - -s -w
+      - -X main.version={{ if .IsSnapshot }}nightly{{ else }}{{ .Tag }}{{ end }}
+      - -X main.commit={{ .FullCommit }}
+      - -X main.date={{ .Date }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: 'hcr_{{ .Os }}_{{ .Arch }}'
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: git

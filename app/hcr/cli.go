@@ -21,6 +21,12 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
+var (
+	version = "dev"
+	commit  string
+	date    string
+)
+
 const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
 
   hcr                     Open the dashboard in any directory
@@ -48,15 +54,20 @@ type options struct {
 
 func parse(argv []string, out io.Writer) (options, error) {
 	var o options
+	var flags *pflag.FlagSet
 	var err error
 	o.inv, err = taskcli.Parse(argv, taskcli.Options{
 		ProgramName: "hcr", Stdout: out,
 		AddFlags: func(fs *pflag.FlagSet) {
+			flags = fs
 			fs.BoolVar(&o.detach, "detach", false, "Return after submitting the orchestration to Core")
 			fs.BoolVar(&o.all, "all", false, "Clean finished history across all projects (clean-history only)")
 			fs.BoolVar(&o.clean, "clean", false, "Clear finished history after shutdown (kill-all only)")
 		},
 	})
+	if err == nil && o.inv.Help {
+		flags.Lookup("version").Usage = "Show HCR version and build information."
+	}
 	return o, err
 }
 
@@ -64,6 +75,14 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	o, err := parse(argv, os.Stdout)
 	if err != nil {
 		return err
+	}
+	if o.inv.Version {
+		fmt.Println("hcr", version)
+		if commit != "" {
+			fmt.Println("commit:", commit)
+			fmt.Println("built:", date)
+		}
+		return nil
 	}
 	p, err := project.Current(o.inv)
 	if err != nil {

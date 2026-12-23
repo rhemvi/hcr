@@ -1,0 +1,55 @@
+name: Nightly
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  nightly:
+    needs: ci
+    runs-on: ubuntu-latest
+    concurrency: hcr-nightly
+    permissions:
+      contents: write
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Package nightly binaries
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --snapshot --clean
+      - name: Publish or update the nightly prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'A newer commit is on master; skipping this release.'
+            exit 0
+          fi
+
+          assets=(dist/*.tar.gz dist/checksums.txt)
+          notes="Rolling build from master at $GITHUB_SHA. Replaced on the next successful build."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly "${assets[@]}" --clobber
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit nightly --prerelease --latest=false --notes "$notes"
+          else
+            gh release create nightly "${assets[@]}" --target "$GITHUB_SHA" \
+              --title 'HCR nightly' --prerelease --latest=false --notes "$notes"
+          fi
