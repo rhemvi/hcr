@@ -208,6 +208,31 @@ func TestProjectViewsAndScopedActions(t *testing.T) {
 	}
 }
 
+func TestUpToDateTasksOnlyAppearInTheirOwnProject(t *testing.T) {
+	local := runner.Row{Root: root, ID: "install", Local: true, Status: "Up to date"}
+	remote := runner.Row{Root: elsewhere.Root, ID: "install", Status: "Up to date"}
+	waiting := runner.Row{Root: elsewhere.Root, ID: "build", Status: "Waiting", Pending: true}
+	s := &tasks{rows: []runner.Row{local, remote, elsewhere, waiting}}
+	m := setup(s)
+	if !slices.Equal(m.rows, []runner.Row{local, elsewhere, waiting}) {
+		t.Fatalf("unexpected All cards: %+v", m.rows)
+	}
+	m.key("tab")
+	if !slices.Equal(m.rows, []runner.Row{local}) {
+		t.Fatalf("unexpected Local cards: %+v", m.rows)
+	}
+	m.key("tab")
+	if !slices.Equal(m.rows, []runner.Row{elsewhere, waiting}) {
+		t.Fatalf("unexpected Global cards: %+v", m.rows)
+	}
+	m.key("tab")
+	s.rows = []runner.Row{local, remote}
+	m.Update(m.key("r")())
+	if !slices.Equal(m.rows, []runner.Row{local}) || strings.Contains(m.View().Content, "Other projects") {
+		t.Fatal(m.View().Content)
+	}
+}
+
 func TestEmptyProjectSwitchAndGroupScrolling(t *testing.T) {
 	s := &tasks{rows: []runner.Row{elsewhere, {Root: "/work/other", ID: "cache", Address: "t9", Live: true, Status: "Running"}}}
 	m := setup(s)

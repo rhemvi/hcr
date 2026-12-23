@@ -31,6 +31,9 @@ type cardBand struct {
 // Keep Taskfile order within a project, including local tasks discovered through Core.
 func (m *dashboard) setRows(rows []runner.Row) {
 	root := m.service.Root()
+	rows = slices.DeleteFunc(rows, func(row runner.Row) bool {
+		return row.Root != root && row.Status == "Up to date"
+	})
 	compare := func(a, b runner.Row) int {
 		if a.Root == b.Root {
 			return 0
