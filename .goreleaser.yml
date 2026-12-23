@@ -25,6 +25,7 @@ archives:
     name_template: 'hcr_{{ .Os }}_{{ .Arch }}'
     files:
       - README.md
+      - LICENSE
 
 checksum:
   name_template: checksums.txt

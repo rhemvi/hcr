@@ -236,3 +236,7 @@ go work init . ./task
 ```
 
 The workspace uses `./task` directly, including uncommitted changes. Git ignores the checkout and workspace files. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
+
+## License
+
+HCR is licensed under the [MIT License](LICENSE).
