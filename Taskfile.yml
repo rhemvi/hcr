@@ -1,0 +1,26 @@
+version: '3'
+
+tasks:
+  go:build:
+    desc: Build HCR
+    cmds:
+      - mkdir -p .bin
+      - go build -o .bin/hcr .
+
+  go:run:
+    desc: Open HCR in the invoking directory
+    dir: '{{.USER_WORKING_DIR}}'
+    deps: [go:build]
+    cmds:
+      - '"{{.ROOT_DIR}}/.bin/hcr"'
+
+  go:test:
+    desc: Test the dashboard, business rules and Core client
+    cmds:
+      - go test ./app/cli ./app/dashboard ./business/project ./business/runner ./foundation/core
+      - go test github.com/go-task/task/v3 github.com/go-task/task/v3/cli github.com/go-task/task/v3/taskfile/ast
+
+  go:lint:
+    desc: Lint the Go packages
+    cmds:
+      - golangci-lint run ./...

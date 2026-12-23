@@ -1,0 +1,92 @@
+# HCR
+
+HCR runs [Task](https://taskfile.dev/) projects in [Herdr Core](https://github.com/herdrdev/herdr-core) terminals. Open `hcr` anywhere to monitor running tasks across projects in the connected local Core session. Closing the dashboard does not stop applications or startup sequences.
+
+## Install
+
+Build on Linux with Go 1.26.8 or newer. Start Core separately (tested with `hc` 0.1.23).
+
+```sh
+go build -o .bin/hcr .
+export PATH="$PWD/.bin:$PATH"
+hc server start
+```
+
+Keep the executable at that path while running detached workflows. HCR uses Core's private Unix socket, not an HTTP server or `hc` subprocess. `HC_SOCKET` overrides Core's `config.toml` socket setting; otherwise HCR uses the session socket (`HC_SESSION`, default `default`). Socket access permits execution as the Core account. Use only trusted Taskfiles.
+
+## Run a project
+
+Use `Taskfile.yml` in the current directory. No separate HCR config or required task name. Standard Task commands, variables, includes, `dir`, `env` and `deps` use the Task runtime. To migrate a previous `.hcr.toml` entry, turn its `id` into a task name and its `argv` into a **shell command** in `cmds`. Quote literal arguments: Task interprets shell syntax.
+
+```yaml
+version: '3'
+
+tasks:
+  database:
+    desc: Start the local database
+    cmds:
+      - postgres -D ./data
+    ready:
+      cmd: pg_isready -h 127.0.0.1 -p 5432
+      interval: 1s
+      timeout: 30s
+
+  migrate:
+    deps: [database]
+    cmds:
+      - go run ./cmd/migrate
+
+  backend:
+    desc: Serve the API
+    deps: [migrate]
+    cmds:
+      - go build -o .bin/api ./app/api
+      - ./.bin/api
+```
+
+```sh
+hcr --list                 # Show described tasks using Task's colors and formatting
+hcr --list-all             # Discover public tasks
+hcr --dry backend          # Inspect without running commands
+hcr backend                # Follow the execution
+hcr backend --detach       # Submit and return; observe with hcr
+hcr ls                     # List active tasks globally
+hcr attach backend         # Interact with a local task (Ctrl+] detaches)
+hcr attach t7              # Use an owned address from another directory
+hcr restart backend        # Restart using the current Taskfile
+hcr kill backend           # Stop the selected task
+hcr down                   # Cancel pending work and stop this project
+hcr kill-all               # Preview and confirm across HCR projects
+```
+
+Use `hcr run down` to invoke a Taskfile task whose name collides with an HCR command. `hcr up` is an ordinary task invocation, not a built-in shortcut. `-d` selects a project directory; `--detach` does not change dependency semantics. See `hcr --help` for supported flags. HCR looks only in the selected directory, never in its ancestors. You don't need a Taskfile to view or stop running tasks.
+
+HCR uses Task's CLI flags, `.taskrc.yml` and `TASK_*` settings. Task names appear in green on a color terminal. Use `hcr --list --color=false` to turn colors off or `--color=true` to force them in a pipe. As in Task v3.55.0, a nonempty `NO_COLOR` disables color even with `--color=true`. Otherwise the flag takes precedence over `TASK_COLOR`, then `.taskrc.yml`, then `FORCE_COLOR` or `CI=true` and terminal detection.
+
+Listing, summaries, completion and dry runs need no Core connection. These inspections skip shell expressions and remote downloads, so `--list --json` omits status checks. Use `hcr --status TASK` to run a freshness check in Core. `hcr --completion bash` generates completions for HCR; `hcr --init` creates a Taskfile.
+
+## Readiness
+
+Without `ready`, dependents wait for successful completion. Independent dependencies can run concurrently; commands in `cmds` run in order. With `ready`, the final executable command releases dependents while still running once its probe succeeds. `ready` is an HCR extension; use HCR to run Taskfiles that rely on it.
+
+Choose one strategy:
+
+| Example | Success condition |
+| --- | --- |
+| `ready: {cmd: 'pg_isready'}` | Probe command exits zero in the service's working directory and environment |
+| `ready: {tcp: '127.0.0.1:5432'}` | A TCP connection succeeds |
+| `ready: {http: 'http://127.0.0.1:8080/health', status: 200}` | HTTP GET returns the expected status (default 200) |
+| `ready: {log: 'accepting connections'}` | The text appears in recent terminal output |
+| `ready: {started: true}` | Core reports the process live; no application-level check |
+
+`interval` defaults to `1s`, `timeout` to `30s`. A readiness timeout stops a newly launched service, keeps its output and blocks dependents. A reused service is checked again but not killed on a new run's timeout. Exiting before readiness fails even with exit code zero. Readiness is a startup gate, not continuous monitoring; a later failure does not stop already-running dependents. A detached service started outside Core's PTY (for example `docker compose up -d`) is not stopped by killing the task.
+
+## Dashboard
+
+Cards show local tasks and active HCR tasks elsewhere. Arrow keys or `h j k l` select. `Enter` shows logs, `Esc` returns, `a` attaches interactively, and `Ctrl+]` detaches. `s` starts a local task or stops the selected run, `R` restarts locally, `d` stops this project, `r` refreshes and `q` quits. There is no `u` shortcut.
+
+Core owns the PTYs and output. A coordinator in a separate Core terminal loads the Taskfile once per run and publishes progress in a versioned Core document. HCR uses labels and deterministic names to distinguish its local terminals from unrelated sessions. The dashboard observes these records; it never schedules dependencies or runs probes. Changes to a Taskfile affect new runs, not a graph already in memory.
+
+## Development
+
+`third_party/task` is the local fork of [Task v3.55.0](https://github.com/go-task/task/tree/v3.55.0) (MIT, see `third_party/task/LICENSE`). It includes the shared `cli` package, native `cmd/task` entry point, execution hooks and `ready` support. The root Go module uses a local replacement. Run `task go:test` or the two `go test` commands in `Taskfile.yml` to include the fork's tests. Build the standalone Task CLI with `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.
