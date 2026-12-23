@@ -1,35 +1,133 @@
 # HCR
 
-HCR runs [Task](https://taskfile.dev/) projects in your terminal by default. Use `--detach` or start a task from the dashboard to run it in [Herdr Core](https://github.com/herdrdev/herdr-core). Open `hcr` anywhere to monitor managed tasks across projects in the same local Core session.
+HCR is a terminal dashboard for persistent [Taskfile](https://taskfile.dev/docs/guide) commands. Start a dev server in one project, switch to another, and open `hcr` from any directory to see what’s running. You can read logs, attach to a terminal, or stop a task without going back to the directory where you started it.
+
+HCR uses the **Task engine** to read `Taskfile.yml`, resolve variables and dependencies, and decide which commands need to run. For **managed runs**, HCR replaces Task’s default command executor with [Herdr Core](https://github.com/herdrdev/herdr-core). Core owns the terminals, so commands keep running when you close the dashboard or the shell that started them.
+
+| Command | Where it runs |
+| --- | --- |
+| `hcr build` | In your current terminal, using Task’s normal executor. No Core required. |
+| `hcr serve --detach` | In a Core-managed terminal. HCR returns after submitting the run. |
+| `hcr` | Opens the dashboard. Tasks started here also run in Core. |
+
+The dashboard shows tasks managed by HCR in the same local Core session. It doesn’t take over unrelated processes or foreground commands.
 
 ## Install
 
-Build on Linux with Go 1.26.8 or newer. Foreground tasks need neither Core nor a separate `task` binary.
+Build from source on Linux with Go 1.26.8 or newer. You don’t need a separate `task` binary.
 
 ```sh
+git clone https://github.com/rhemvi/hcr.git
+cd hcr
 go build -o .bin/hcr ./app/hcr
 export PATH="$PWD/.bin:$PATH"
 ```
 
-For the dashboard and managed execution, start Core separately with `hc server start` (tested with `hc` 0.1.23).
+The `export` applies to the current shell. To use HCR in new terminals, add the absolute path to `.bin` to your shell’s `PATH` or copy `hcr` to a directory already on it. Keep the executable in place while managed runs are active.
 
-Keep the executable at that path while running detached workflows. HCR uses Core's private Unix socket, not an HTTP server or `hc` subprocess. `HC_SOCKET` overrides Core's `config.toml` socket setting; otherwise HCR uses the session socket (`HC_SESSION`, default `default`). Socket access permits execution as the Core account. Use only trusted Taskfiles.
+For the dashboard and detached tasks, [install Herdr Core](https://github.com/herdrdev/herdr-core#install) and start it once per session:
 
-## Run a project
+```sh
+hc server start
+```
 
-Use `Taskfile.yml` in the current directory. No separate HCR config or required task name. Standard Task commands, variables, includes, `dir`, `env` and `deps` use the Task runtime. To migrate a previous `.hcr.toml` entry, turn its `id` into a task name and its `argv` into a **shell command** in `cmds`. Quote literal arguments: Task interprets shell syntax.
+HCR has been tested with `hc` 0.1.23. Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
+
+## Quick start
+
+If you already have a Taskfile, run `hcr --list` in its directory and pick a task to start with `--detach`. No HCR configuration file is required.
+
+To try it from scratch, save this as `Taskfile.yml` in an empty directory. This example uses Python 3 to serve the directory on localhost.
 
 ```yaml
 version: '3'
 
 tasks:
-  build:
-    desc: Build the API
+  serve:
+    desc: Serve this directory on http://127.0.0.1:8080
     cmds:
-      - go build -o .bin/api ./app/api
+      - python3 -m http.server 8080 --bind 127.0.0.1
+```
 
+```sh
+hcr serve --detach
+cd ~
+hcr
+```
+
+Select `serve` under **Other projects**. Press `Enter` to see logs, `a` to attach to the live terminal, and `Ctrl+]` to detach without stopping the server. Press `q` to leave the dashboard. Reopen `hcr` from any directory, select `serve`, and press `s` to stop it.
+
+You can also manage tasks from the command line. `hcr ls` shows each active task’s project, name, terminal address and state. Use the address to distinguish tasks with the same name in different projects:
+
+```sh
+hcr ls
+hcr attach t7   # Replace t7 with a live terminal address from hcr ls
+hcr kill t7
+```
+
+## Dashboard
+
+Use `Tab` and `Shift+Tab` to switch views:
+
+- **All** shows the current project first, followed by tasks from active runs in other projects. Tasks marked **Up to date** appear only in their own project.
+- **Local** shows the current project’s tasks, including idle and finished tasks.
+- **Global** shows running and pending tasks across the Core session, including the current project. You don’t need a Taskfile in the current directory.
+
+| Key | Action |
+| --- | --- |
+| Arrow keys or `h` `j` `k` `l` | Select a task. The footer shows its name, directory and description. |
+| `s` | Start a local task or stop the selected running or pending task. |
+| `R` | Restart a local task. |
+| `Enter` / `Esc` | Open the selected task’s logs / return to the cards. |
+| `↑` `↓` or `k` `j` | Scroll logs. Scrolling up pauses the view, not the process. |
+| `g` / `G` | Jump to the top / resume following live output. |
+| `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
+| `d` | Stop the current project in All or Local, **without confirmation**. |
+| `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
+
+**`d` acts on the project where you opened HCR**, even if you selected a card from another project. It’s disabled in Global. To preview and confirm a shutdown across all projects, use `hcr kill-all`.
+
+Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
+
+`Enter` shows the latest managed run of the selected task. Commands appear in execution order with their terminal addresses, output and results. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
+
+## Command line
+
+Task names are local to the selected project. HCR looks for a Taskfile in the current directory, not its ancestors. Use `-d` to select a different project without changing directories.
+
+```sh
+hcr --list                         # List tasks with descriptions
+hcr --list-all                     # List all public tasks
+hcr --dry build                    # Preview commands without running them
+hcr build                          # Run in the foreground
+hcr --watch build                  # Watch and rebuild locally
+hcr --status build                 # Check whether a task is up to date
+hcr -d ~/projects/api serve --detach
+hcr -d ~/projects/api restart serve
+hcr -d ~/projects/api down         # Cancel pending work and stop this project
+hcr kill-all                       # Preview and confirm across HCR projects
+```
+
+Use `hcr run down` to invoke a Taskfile task named `down` rather than the HCR command. `hcr up` is an ordinary task invocation. See `hcr --help` for all flags.
+
+Migrating from `.hcr.toml`? Use each `id` as a task name and convert its `argv` into a shell command under `cmds`. Quote literal arguments because Task interprets shell syntax.
+
+HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
+
+Listing, summaries, completion and dry runs don’t need Core. These inspections skip shell expressions and remote downloads, so `hcr --list --json` omits status checks. Use `hcr --init` to create a Taskfile and `hcr --completion bash` to generate shell completions.
+
+For colored listings, `--color=true` forces color even in a pipe and `--color=false` disables it. A nonempty `NO_COLOR` always disables color. Otherwise the flag takes precedence over `TASK_COLOR`, then `.taskrc.yml`, then `FORCE_COLOR`, `CI=true` and terminal detection.
+
+## Start a service before its dependents
+
+Normally, Task waits for a dependency to finish successfully. That doesn’t work for a database that needs to keep running. HCR’s `ready` extension lets dependent tasks start as soon as the service passes a startup check.
+
+```yaml
+version: '3'
+
+tasks:
   database:
-    desc: Start the local database
+    desc: Start the local PostgreSQL database
     cmds:
       - postgres -D ./data
     ready:
@@ -41,80 +139,39 @@ tasks:
     deps: [database]
     cmds:
       - go run ./cmd/migrate
-
-  backend:
-    desc: Serve the API
-    deps: [build, migrate]
-    cmds:
-      - ./.bin/api
 ```
 
-```sh
-hcr --list                 # Show described tasks using Task's colors and formatting
-hcr --list-all             # Discover public tasks
-hcr --dry backend          # Inspect without running commands
-hcr build                  # Run in this terminal
-hcr backend --detach       # Submit and return; observe with hcr
-hcr ls                     # List active tasks globally
-hcr attach backend         # Interact with a local task (Ctrl+] detaches)
-hcr attach t7              # Use an owned address from another directory
-hcr restart backend        # Restart using the current Taskfile
-hcr kill backend           # Stop the selected task
-hcr down                   # Cancel pending work and stop this project
-hcr kill-all               # Preview and confirm across HCR projects
-```
+In a project with an initialized PostgreSQL data directory and a migration command, `hcr migrate --detach` starts PostgreSQL, waits for `pg_isready` to succeed, then runs the migration. The database stays running after the migration finishes.
 
-Foreground tasks use your shell's environment, input and output. They don't appear as runs in `hcr ls` or the dashboard, and HCR's stop and restart commands don't control them. `hcr --watch build` and `hcr --status build` also run locally. Managed tasks keep running when you close the dashboard.
-
-Use `hcr run down` to invoke a Taskfile task whose name collides with an HCR command. `hcr up` is an ordinary task invocation, not a built-in shortcut. `-d` selects a project directory. See `hcr --help` for supported flags. HCR looks only in the selected directory, never in its ancestors. You don't need a Taskfile to view or stop managed tasks.
-
-HCR uses Task's CLI flags, `.taskrc.yml` and `TASK_*` settings. Task names appear in green on a color terminal. Use `hcr --list --color=false` to turn colors off or `--color=true` to force them in a pipe. As in Task v3.55.0, a nonempty `NO_COLOR` disables color even with `--color=true`. Otherwise the flag takes precedence over `TASK_COLOR`, then `.taskrc.yml`, then `FORCE_COLOR` or `CI=true` and terminal detection.
-
-Listing, summaries, completion and dry runs need no Core connection. These inspections skip shell expressions and remote downloads, so `--list --json` omits status checks. `hcr --completion bash` generates completions for HCR; `hcr --init` creates a Taskfile.
-
-## Readiness
-
-`ready` requires managed execution, even when it appears on a dependency. In the example above, `hcr backend` reports that `database` requires managed execution. Use `hcr backend --detach` or start `backend` from the dashboard. HCR never switches a foreground task to Core automatically.
-
-Without `ready`, dependents wait for successful completion. Independent dependencies can run concurrently; commands in `cmds` run in order. With `ready`, the final executable command releases dependents while still running once its probe succeeds.
+`ready` requires managed execution, even on a dependency. Use `--detach` or start the task from the dashboard. HCR never silently switches a foreground task to Core. Independent dependencies can run concurrently. Commands in `cmds` run in order, and the readiness check applies to the final executable command.
 
 Choose one strategy:
 
 | Example | Success condition |
 | --- | --- |
-| `ready: {cmd: 'pg_isready'}` | Probe command exits zero in the service's working directory and environment |
-| `ready: {tcp: '127.0.0.1:5432'}` | A TCP connection succeeds |
-| `ready: {http: 'http://127.0.0.1:8080/health', status: 200}` | HTTP GET returns the expected status (default 200) |
-| `ready: {log: 'accepting connections'}` | The text appears in recent terminal output |
-| `ready: {started: true}` | Core reports the process live; no application-level check |
+| `ready: {cmd: 'pg_isready'}` | A probe exits zero in the service’s working directory and environment. |
+| `ready: {tcp: '127.0.0.1:5432'}` | A TCP connection succeeds. |
+| `ready: {http: 'http://127.0.0.1:8080/health', status: 200}` | An HTTP GET returns the expected status (default `200`). |
+| `ready: {log: 'accepting connections'}` | Recent terminal output contains the text. |
+| `ready: {started: true}` | Core reports the process live, without an application-level check. |
 
-`interval` defaults to `1s`, `timeout` to `30s`. A readiness timeout stops a newly launched service, keeps its output and blocks dependents. A reused service is checked again but not killed on a new run's timeout. Exiting before readiness fails even with exit code zero. Readiness is a startup gate, not continuous monitoring; a later failure does not stop already-running dependents. A detached service started outside Core's PTY (for example `docker compose up -d`) is not stopped by killing the task.
+The default interval is `1s` and the timeout is `30s`. Exiting before readiness fails even with exit code zero. A timeout blocks dependents and stops a newly launched service, but keeps its output. HCR checks a reused service again without killing it on timeout.
 
-## Dashboard
+Readiness is a startup check, not continuous monitoring. A later failure doesn’t stop dependents that have already started. If a command starts a service outside Core’s terminal, such as `docker compose up -d`, stopping the task won’t stop that service.
 
-`Tab` cycles through project views. `Shift+Tab` goes back. Each project has its own heading and activity counts.
+## How managed runs work
 
-- **All** (default): the current project's tasks first, then tasks from active runs in other projects.
-- **Local**: only the current project, including idle and finished tasks.
-- **Global**: running and pending tasks across the connected Core session, including the current project. No local Taskfile is required.
+A coordinator loads the Taskfile once per run. It records progress and command references in a versioned Core document. Core owns the terminals and their output. Editing the Taskfile affects new runs, not a workflow already in progress.
 
-Arrow keys or `h j k l` select a card. `Enter` shows logs, `Esc` returns, `a` attaches interactively, and `Ctrl+]` detaches. `s` starts a local task or stops the selected run, `R` restarts locally, `r` refreshes and `q` quits.
+HCR reads each terminal’s screen and up to 100 lines of history. It keeps references to up to 64 recent commands per task, subject to Core’s document size and retention limits. Older runs without command metadata show the last terminal’s output. Task’s `silent` and secret masking apply to announcements, not to what a program prints.
 
-The footer shows the selected task's name, directory and description when available. Starting and stopping turn the card yellow immediately. Repeated start or stop requests are ignored until Core confirms the change. Running and ready tasks are green, failed tasks are red, and stopped or idle tasks are gray.
-
-When Task skips a run because its checks pass, the card shows **Up to date** in green. `Enter` shows Task's up-to-date message instead of logs from a previous run. Silent mode suppresses the message, not the status.
-
-In All and Local, `d` runs `hcr down` **without confirmation**. It cancels startup and stops managed tasks in the project where HCR was opened, even if another project's card is selected. It is disabled in Global. Use `hcr kill-all` for a cross-project shutdown with confirmation.
-
-`Enter` shows only the selected task's latest managed execution. Commands appear in execution order with their terminal addresses, retained output and results. Task's `silent` and secret masking apply to announcements, not to what a program prints. Dependencies have their own cards. Failed readiness checks and blocked tasks show the reason even when no command ran.
-
-Use `↑`/`↓` or `k`/`j` to scroll, `g` to jump to the top and `G` to resume following live output. Scrolling up pauses the view, not the application. Use `a` to send input to the live application instead.
-
-Core owns the PTYs and output. HCR reads each terminal's screen and up to 100 lines of history. A coordinator loads the Taskfile once per run and records progress and command references in a versioned Core document, not a copy of the logs. HCR keeps up to 64 recent commands per task, subject to the document size budget and Core retention. Older runs without command metadata show the last terminal's output. Closing the dashboard does not stop work. Taskfile changes affect new runs, not a graph already in memory.
+HCR connects directly to Core’s private Unix socket. `HC_SOCKET` overrides the socket setting in Core’s `config.toml`. Otherwise HCR uses the session selected by `HC_SESSION` (default `default`).
 
 ## Development
 
-HCR imports `github.com/go-task/task/v3`. The `replace` directive in `go.mod` pins a commit from the [Task fork's `hcr` branch](https://github.com/rhemvi/task/tree/hcr) for the shared CLI, execution hooks and `ready` support. A normal build downloads the pinned version automatically.
+HCR keeps the upstream `github.com/go-task/task/v3` import path. The `replace` directive in `go.mod` pins a commit from [HCR’s Task fork](https://github.com/rhemvi/task/tree/hcr), which provides the shared CLI, execution hooks and `ready` support. A normal build downloads the pinned version automatically.
+
+Run `task go:test` or the `go test` commands in [Taskfile.yml](Taskfile.yml) to test HCR and the fork integration. To build the standalone Task CLI, run `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.
 
 To work on both repositories, run these commands once from the HCR root:
 
@@ -123,6 +180,4 @@ git clone --branch hcr https://github.com/rhemvi/task.git task
 go work init . ./task
 ```
 
-The workspace uses `./task` directly, including uncommitted changes. The checkout and workspace files are ignored by Git. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
-
-Run `task go:test` or the `go test` commands in `Taskfile.yml` to include the fork's integration tests. Build the standalone Task CLI with `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.
+The workspace uses `./task` directly, including uncommitted changes. Git ignores the checkout and workspace files. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
