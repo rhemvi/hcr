@@ -14,6 +14,8 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
+const coreVersion = "0.1.23"
+
 func main() {
 	if err := run(); err != nil {
 		if code, ok := errors.AsType[interp.ExitStatus](err); ok {
@@ -41,7 +43,13 @@ func run() error {
 		}
 		return runner.Coordinate(ctx, client, binary)
 	}
-	return runCLI(ctx, os.Args[1:], coreClient, binary)
+	return runCLI(ctx, os.Args[1:], func() (core.Client, error) {
+		client, err := coreClient()
+		if err != nil {
+			return client, err
+		}
+		return client, ensureCore(ctx, client.Socket)
+	}, binary)
 }
 
 func coreClient() (core.Client, error) {
