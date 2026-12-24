@@ -42,6 +42,12 @@ type tasks struct {
 func (s *tasks) Root() string           { return root }
 func (s *tasks) Commands() []runner.Row { return s.commands }
 
+func (s *tasks) Watch(ctx context.Context, refresh func()) error {
+	refresh()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 func (s *tasks) List(ctx context.Context) ([]runner.Row, error) {
 	s.listCtx = ctx
 	return slices.Clone(s.rows), s.listErr
@@ -91,10 +97,15 @@ func (s *tasks) Attach(ctx context.Context, row runner.Row, input *os.File, outp
 	return s.record(ctx, "attach", row)
 }
 
+func loadRows(m *dashboard) {
+	m.watchCtx, m.cancelWatch = context.WithCancel(m.ctx)
+	m.Update(m.refresh()())
+}
+
 func setup(s *tasks) *dashboard {
 	m := newDashboard(s, "/tmp/missing.sock")
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 17})
-	m.Update(m.Init()())
+	loadRows(m)
 	return m
 }
 
@@ -124,7 +135,7 @@ func TestCardNavigationAndOwnedStop(t *testing.T) {
 		}
 	}
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 17})
-	m.Update(m.Init()())
+	loadRows(m)
 	if !strings.Contains(m.View().Content, "elsewhere") || len(s.reads) != 0 {
 		t.Fatal(m.View().Content)
 	}
@@ -177,8 +188,7 @@ func TestSelectedTaskDescription(t *testing.T) {
 
 func TestProjectViewsAndScopedActions(t *testing.T) {
 	waiting := runner.Row{Root: "/work/payments", ID: "worker", Pending: true, Status: "Waiting"}
-	finished := runner.Row{Root: elsewhere.Root, ID: "migrate", Status: "Completed"}
-	s := &tasks{rows: []runner.Row{web, api, waiting, elsewhere, finished}}
+	s := &tasks{rows: []runner.Row{web, api, waiting, elsewhere}}
 	m := setup(s)
 	m.Update(tea.WindowSizeMsg{Width: 96, Height: 32})
 	check := func(want ...string) {
@@ -209,7 +219,7 @@ func TestProjectViewsAndScopedActions(t *testing.T) {
 		t.Fatal(m.View().Content)
 	}
 	m.key("tab")
-	check("[All]", "migrate")
+	check("[All]", "web")
 	if m.rows[m.selected] != elsewhere {
 		t.Fatal("lost selected project on switch")
 	}
@@ -229,13 +239,11 @@ func TestProjectViewsAndScopedActions(t *testing.T) {
 	}
 }
 
-func TestUpToDateTasksOnlyAppearInTheirOwnProject(t *testing.T) {
+func TestUpToDateTaskAcrossViews(t *testing.T) {
 	local := runner.Row{Root: root, ID: "install", Local: true, Status: "Up to date"}
-	remote := runner.Row{Root: elsewhere.Root, ID: "install", Status: "Up to date"}
-	waiting := runner.Row{Root: elsewhere.Root, ID: "build", Status: "Waiting", Pending: true}
-	s := &tasks{rows: []runner.Row{local, remote, elsewhere, waiting}}
+	s := &tasks{rows: []runner.Row{local, elsewhere}}
 	m := setup(s)
-	if !slices.Equal(m.rows, []runner.Row{local, elsewhere, waiting}) {
+	if !slices.Equal(m.rows, []runner.Row{local, elsewhere}) {
 		t.Fatalf("unexpected All cards: %+v", m.rows)
 	}
 	m.key("tab")
@@ -243,11 +251,11 @@ func TestUpToDateTasksOnlyAppearInTheirOwnProject(t *testing.T) {
 		t.Fatalf("unexpected Local cards: %+v", m.rows)
 	}
 	m.key("tab")
-	if !slices.Equal(m.rows, []runner.Row{elsewhere, waiting}) {
+	if !slices.Equal(m.rows, []runner.Row{elsewhere}) {
 		t.Fatalf("unexpected Global cards: %+v", m.rows)
 	}
 	m.key("tab")
-	s.rows = []runner.Row{local, remote}
+	s.rows = []runner.Row{local}
 	m.Update(m.key("r")())
 	if !slices.Equal(m.rows, []runner.Row{local}) || strings.Contains(m.View().Content, "Other projects") {
 		t.Fatal(m.View().Content)
@@ -291,11 +299,10 @@ func TestEmptyDirectoryAndDisappearingApps(t *testing.T) {
 		t.Fatal(m.View().Content)
 	}
 	s.rows = []runner.Row{elsewhere}
-	s.rows[0].Live, s.rows[0].Status = false, "Failed"
 	m.Update(m.key("r")())
-	for _, key := range []string{"u", "d", "s", "R", "a"} {
+	for _, key := range []string{"u", "d", "R"} {
 		if m.key(key) != nil {
-			t.Fatalf("accepted %s on foreign, exited task", key)
+			t.Fatalf("accepted %s on foreign task", key)
 		}
 	}
 	m.Update(m.key("enter")())
@@ -306,6 +313,55 @@ func TestEmptyDirectoryAndDisappearingApps(t *testing.T) {
 	m.Update(m.key("r")())
 	if !strings.Contains(m.View().Content, "No running") || strings.Contains(m.View().Content, "logs for") {
 		t.Fatal(m.View().Content)
+	}
+}
+
+func TestEventsDuringRefresh(t *testing.T) {
+	s := &tasks{rows: []runner.Row{api}}
+	m := setup(s)
+	defer m.cancel()
+	first := m.key("r")()
+	s.rows[0].Status, s.rows[0].Live = "Stopped", false
+	event := taskEvent{ctx: m.watchCtx}
+	m.Update(event)
+	m.Update(event)
+	_, refresh := m.Update(first)
+	if refresh == nil {
+		t.Fatal("lost the stop event while loading tasks")
+	}
+	_, next := m.Update(refresh())
+	if next != nil || m.rows[0].Status != "Stopped" {
+		t.Fatalf("expected one final refresh and no idle work: %s", m.View().Content)
+	}
+}
+
+func TestDisconnectInvalidatesOutstandingList(t *testing.T) {
+	s := &tasks{rows: []runner.Row{api}}
+	m := setup(s)
+	defer m.cancel()
+	stale := m.key("r")()
+	old := m.watchCtx
+	m.Update(taskEvent{ctx: old, err: io.EOF})
+	m.Update(stale)
+	if m.connected || old.Err() == nil || m.key("s") != nil || !strings.Contains(m.View().Content, "stale") {
+		t.Fatal(m.View().Content)
+	}
+	s.rows[0].Live, s.rows[0].Status = false, "Completed"
+	_, retry := m.Update(reconnect{})
+	commands := retry().(tea.BatchMsg)
+	done := make(chan tea.Msg, 1)
+	go func() { done <- commands[0]() }()
+	_, connected := m.Update(commands[1]())
+	m.Update(connected().(tea.BatchMsg)[1]())
+	m.Update(taskEvent{ctx: old, err: io.EOF})
+	if !m.connected || m.rows[0].Status != "Completed" {
+		t.Fatal(m.View().Content)
+	}
+	m.key("q")
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("event subscription survived quit")
 	}
 }
 
@@ -410,7 +466,7 @@ func TestMutationInvalidatesListAndLogs(t *testing.T) {
 		}
 	}
 	s.listErr = nil
-	m.Update(m.key("r")())
+	loadRows(m)
 	if m.key("s") == nil || len(s.requests) != 1 {
 		t.Fatal(m.View().Content)
 	}
@@ -554,7 +610,7 @@ func TestInteractiveAttachReturnsToDashboard(t *testing.T) {
 	defer input.Close()
 	defer writer.Close()
 	var out bytes.Buffer
-	s := &tasks{rows: []runner.Row{elsewhere}, actionErr: errors.New("attach failed")}
+	s := &tasks{rows: []runner.Row{api}, actionErr: errors.New("attach failed")}
 	m := setup(s)
 	s.rows[0].Status, s.rows[0].Live = "Stopped", false
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -563,10 +619,23 @@ func TestInteractiveAttachReturnsToDashboard(t *testing.T) {
 	if _, err := p.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if s.input != input || !strings.Contains(out.String(), "terminal t5") || !slices.Equal(s.requests, []request{{"attach", elsewhere}}) {
+	if s.input != input || !strings.Contains(out.String(), "terminal t2") || !slices.Equal(s.requests, []request{{"attach", api}}) {
 		t.Fatalf("unexpected attach: %v", s.requests)
 	}
 	if !strings.Contains(m.View().Content, "Stopped") || !strings.Contains(m.View().Content, "attach failed") {
+		t.Fatal(m.View().Content)
+	}
+}
+
+func TestLiveOutputWithoutStatusChanges(t *testing.T) {
+	s := &tasks{rows: []runner.Row{api}, logs: "first"}
+	m := setup(s)
+	defer m.cancel()
+	_, tick := m.Update(m.key("enter")())
+	s.logs = "later"
+	_, read := m.Update(tick())
+	m.Update(read())
+	if m.listing || !strings.Contains(m.View().Content, "later") {
 		t.Fatal(m.View().Content)
 	}
 }

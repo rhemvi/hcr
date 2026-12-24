@@ -82,9 +82,11 @@ hcr kill t7
 
 ## Dashboard
 
+Task cards update when Core reports a terminal or task progress change, including runs started from another shell. If Core disconnects, the dashboard marks the cards stale and refreshes them automatically when it reconnects.
+
 Use `Tab` and `Shift+Tab` to switch views:
 
-- **All** shows the current project first, followed by tasks from active runs in other projects. Tasks marked **Up to date** appear only in their own project.
+- **All** shows the current project first, followed by only running and pending tasks from other projects. Open a task’s own project to see finished dependencies and their logs.
 - **Local** shows the current project’s tasks, including idle and finished tasks.
 - **Global** shows running and pending tasks across the Core session, including the current project. You don’t need a Taskfile in the current directory.
 

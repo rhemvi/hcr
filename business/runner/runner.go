@@ -102,6 +102,16 @@ func owned(t core.Terminal) bool {
 	return false
 }
 
+// Watch invalidates the task list when terminal lifecycle or coordinator progress changes.
+func (s *Service) Watch(ctx context.Context, refresh func()) error {
+	return s.client.Subscribe(ctx, map[string]string{managedLabel: "1"}, []string{"hcr-run-*"}, func(kind string) {
+		switch kind {
+		case "snapshot", "created", "finished", "lost", "restarted", "removed", "labels", "doc":
+			refresh()
+		}
+	})
+}
+
 func (s *Service) records(ctx context.Context) ([]core.Terminal, error) {
 	records, err := s.client.List(ctx, map[string]string{managedLabel: "1"})
 	if err != nil {
@@ -241,12 +251,16 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	primary := make(map[key]executionKey)
 	var parallel []executionKey
 	for k, t := range apps {
+		currentActive := active(k)
+		if k.root != s.Root() && !currentActive {
+			continue
+		}
 		old, ok := primary[k.key]
 		if !ok {
 			primary[k.key] = k
 			continue
 		}
-		currentActive, oldActive := active(k), active(old)
+		oldActive := active(old)
 		switch {
 		case currentActive && oldActive:
 			oldLive, live := apps[old].State == "live", t.State == "live"

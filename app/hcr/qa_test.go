@@ -186,6 +186,7 @@ func TestQAManaged(t *testing.T) {
 	if info, err := os.Stat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("missing private Core socket %s: %v", socket, err)
 	}
+	t.Run("other-projects", q.otherProjects)
 	t.Run("parallel", q.parallel)
 	t.Run("failfast", q.failfast)
 	t.Run("overlapping-parents", q.overlappingParents)
@@ -297,6 +298,35 @@ func qaGate(t *testing.T) (string, func(), func()) {
 		}
 	}
 	return server.URL, wait, unblock
+}
+
+func (q qaCore) otherProjects(t *testing.T) {
+	url, started, release := qaGate(t)
+	s := q.project(t, `  install: {status: ['true'], cmds: ['echo unexpected']}
+  build: {deps: [install], cmds: ['echo built']}
+  serve:
+    deps: [build]
+    cmds: ['curl --noproxy "*" -fsS `+url+`']
+  parent: {cmds: [{task: serve}]}
+`)
+	run := qaLaunch(t, s, "parent")
+	started()
+	qaRow(t, s, "install", "Up to date")
+	qaRow(t, s, "build", "Completed")
+	home := runner.New(project.Project{Root: t.TempDir()}, q.client, q.binary)
+	rows, err := home.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != "parent" || !rows[0].Pending || rows[1].ID != "serve" || !rows[1].Live {
+		t.Fatalf("expected only waiting parent and running service outside project: %+v", rows)
+	}
+	release()
+	q.wait(t, run, true)
+	if rows, err := home.List(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("finished project remained visible: %+v, %v", rows, err)
+	}
+	qaRow(t, s, "serve", "Completed")
 }
 
 func (q qaCore) nested(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 type dashboardService interface {
 	Root() string
 	Commands() []runner.Row
+	Watch(context.Context, func()) error
 	List(context.Context) ([]runner.Row, error)
 	Start(context.Context, runner.Row) error
 	Stop(context.Context, runner.Row) error
@@ -43,7 +44,9 @@ type dashboard struct {
 	listErr     error
 	listing     bool
 	generation  uint64
-	pollID      uint64
+	watchCtx    context.Context
+	cancelWatch context.CancelFunc
+	dirty       bool
 	pending     bool
 	syncing     bool
 	notice      string
@@ -51,6 +54,7 @@ type dashboard struct {
 
 	showOutput bool
 	cancelRead context.CancelFunc
+	readID     uint64
 	steps      []runner.Step
 	logs       []string
 	scroll     int
@@ -58,7 +62,7 @@ type dashboard struct {
 	complete   bool
 }
 
-type poll uint64
+type outputTick uint64
 
 type listed struct {
 	generation uint64
@@ -124,16 +128,16 @@ func newDashboard(service dashboardService, socket string) *dashboard {
 }
 
 func (m *dashboard) Init() tea.Cmd {
-	return m.refresh()
+	return m.subscribe()
 }
 
 func (m *dashboard) refresh() tea.Cmd {
-	if m.listing || m.pending || m.ctx.Err() != nil {
+	if m.listing || m.pending || m.watchCtx == nil || m.watchCtx.Err() != nil {
 		return nil
 	}
 	m.listing = true
-	m.pollID++
-	service, ctx, generation := m.service, m.ctx, m.generation
+	m.dirty = false
+	service, ctx, generation := m.service, m.watchCtx, m.generation
 	return func() tea.Msg {
 		rows, err := service.List(ctx)
 		return listed{generation, rows, err}
@@ -145,27 +149,27 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	if msg.generation != m.generation {
 		return m.refresh()
 	}
+	if msg.err != nil {
+		return m.disconnect(msg.err)
+	}
+	resume := !m.connected || m.syncing
 	m.syncing = false
-	m.listErr = msg.err
-	m.connected = msg.err == nil
-	interval := time.Second
-	if m.connected {
-		m.reconcile(msg.rows)
-		if len(m.transitions) != 0 {
-			interval = 100 * time.Millisecond
-		}
-	}
-	id := m.pollID
-	next := tea.Tick(interval, func(time.Time) tea.Msg { return poll(id) })
-	if !m.connected {
-		m.stopRead()
-		return next
-	}
+	m.listErr = nil
+	m.connected = true
+	m.reconcile(msg.rows)
 	m.setRows(msg.rows)
-	return tea.Batch(next, m.readOutput())
+	var next tea.Cmd
+	if m.dirty {
+		next = m.refresh()
+	}
+	if resume || m.logs == nil {
+		return tea.Batch(next, m.readOutput())
+	}
+	return next
 }
 
 func (m *dashboard) stopRead() {
+	m.readID++
 	if m.cancelRead != nil {
 		m.cancelRead()
 		m.cancelRead = nil
@@ -205,9 +209,22 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg.String())
-	case poll:
-		if uint64(msg) == m.pollID {
-			return m, m.refresh()
+	case taskEvent:
+		if msg.ctx.Err() == nil {
+			if msg.err != nil {
+				return m, m.disconnect(msg.err)
+			}
+			m.watchCtx = msg.ctx
+			m.dirty = true
+			return m, tea.Batch(msg.next, m.refresh())
+		}
+	case reconnect:
+		if m.cancelWatch == nil {
+			return m, m.subscribe()
+		}
+	case outputTick:
+		if uint64(msg) == m.readID {
+			return m, m.readOutput()
 		}
 	case listed:
 		return m, m.applyList(msg)
@@ -221,6 +238,10 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.complete = !slices.ContainsFunc(msg.steps, func(step runner.Step) bool {
 				return step.Status == "Running" || step.Address != "" && step.Problem != ""
 			})
+			if !m.complete {
+				id := m.readID
+				return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return outputTick(id) })
+			}
 		}
 	case changed:
 		m.pending = false
@@ -248,6 +269,9 @@ func (m *dashboard) key(key string) tea.Cmd {
 		return tea.Quit
 	case "r":
 		m.notice = ""
+		if m.cancelWatch == nil {
+			return m.subscribe()
+		}
 		return m.refresh()
 	}
 	if !m.showOutput && (key == "tab" || key == "shift+tab") {

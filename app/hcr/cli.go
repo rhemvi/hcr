@@ -149,7 +149,9 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		return lifecycle(ctx, service, o, os.Stdin, os.Stdout)
 	}
 	if openDashboard {
-		_, err := tea.NewProgram(newDashboard(service, client.Socket), tea.WithContext(ctx)).Run()
+		model := newDashboard(service, client.Socket)
+		defer model.cancel()
+		_, err := tea.NewProgram(model, tea.WithContext(ctx)).Run()
 		return err
 	}
 	t, err := service.Launch(ctx, in.Args)

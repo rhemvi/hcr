@@ -103,6 +103,26 @@ func TestDocumentRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSubscribeResyncAndCancel(t *testing.T) {
+	client := expectRPC(t, "events.subscribe", `{"labels":{"managed":"1"},"docs":["run-*"]}`, `{"jsonrpc":"2.0","id":1,"result":{"seq":1,"terminals":[]}}
+{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":1}}
+{"jsonrpc":"2.0","method":"event","params":{"seq":2,"type":"created","terminal":"t7"}}
+{"jsonrpc":"2.0","method":"missed","params":{"seq":7,"terminals":[]}}
+{"jsonrpc":"2.0","method":"event","params":{"seq":8,"type":"doc","data":{"name":"run-1","version":2}}}`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var events []string
+	err := client.Subscribe(ctx, map[string]string{"managed": "1"}, []string{"run-*"}, func(kind string) {
+		events = append(events, kind)
+		if kind == "doc" {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(events, []string{"snapshot", "created", "snapshot", "doc"}) {
+		t.Fatalf("events = %v, error = %v", events, err)
+	}
+}
+
 func TestCanceledRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
