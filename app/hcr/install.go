@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -24,37 +26,56 @@ const (
 	installHelp     = "install Herdr Core from https://github.com/herdrdev/herdr-core#install and run 'hc server start'"
 )
 
+type coreSetup struct {
+	question string
+	help     string
+	run      func() error
+}
+
 func ensureCore(ctx context.Context, socket string) error {
-	if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
+	dialer := net.Dialer{Timeout: time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", socket)
+	if err == nil {
+		conn.Close()
 		return nil
 	}
-	for _, name := range []string{"hc", "herdr-core"} {
-		if _, err := exec.LookPath(name); err == nil {
-			return nil
-		}
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("connect to Herdr Core: %w", err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	bin := filepath.Join(home, ".local", "bin")
-	for _, name := range []string{filepath.Join(bin, "herdr-core"), filepath.Join(bin, "hc")} {
-		if _, err := exec.LookPath(name); err == nil {
-			return nil
+	setup := planCore(ctx, filepath.Join(home, ".local", "bin"))
+	return setup.prompt(ctx, os.Stdin, os.Stderr)
+}
+
+func planCore(ctx context.Context, bin string) coreSetup {
+	for _, name := range []string{"herdr-core", "hc", filepath.Join(bin, "herdr-core"), filepath.Join(bin, "hc")} {
+		if path, err := exec.LookPath(name); err == nil {
+			return coreSetup{
+				question: fmt.Sprintf("Herdr Core is stopped. Start it with %q server start?", path),
+				help:     fmt.Sprintf("Herdr Core is stopped. Run %q server start", path),
+				run:      func() error { return startCore(ctx, path) },
+			}
 		}
 	}
-	return promptCore(ctx, os.Stdin, os.Stderr, bin)
-}
-
-func promptCore(ctx context.Context, in, out *os.File, bin string) error {
-	if !term.IsTerminal(int(in.Fd())) || !term.IsTerminal(int(out.Fd())) {
-		return errors.New("cannot find Herdr Core (hc): " + installHelp)
+	return coreSetup{
+		question: fmt.Sprintf("Herdr Core (hc) was not found. Run Herdr's official installer for %s in ~/.local/bin and start Core?", coreVersion),
+		help:     installHelp,
+		run:      func() error { return installCore(ctx, bin) },
 	}
-	return offerCore(ctx, in, out, func() error { return installCore(ctx, bin) })
 }
 
-func offerCore(ctx context.Context, in io.Reader, out io.Writer, install func() error) error {
-	fmt.Fprintf(out, "Herdr Core (hc) was not found. Run Herdr's official installer for %s in ~/.local/bin and start Core? [y/N] ", coreVersion)
+func (setup coreSetup) prompt(ctx context.Context, in, out *os.File) error {
+	if !term.IsTerminal(int(in.Fd())) || !term.IsTerminal(int(out.Fd())) {
+		return errors.New(setup.help)
+	}
+	return setup.offer(ctx, in, out)
+}
+
+func (setup coreSetup) offer(ctx context.Context, in io.Reader, out io.Writer) error {
+	fmt.Fprint(out, setup.question, " [y/N] ")
 	answer := make(chan string, 1)
 	go func() {
 		line, err := bufio.NewReader(in).ReadString('\n')
@@ -68,11 +89,11 @@ func offerCore(ctx context.Context, in io.Reader, out io.Writer, install func() 
 		return ctx.Err()
 	case reply := <-answer:
 		if reply != "y" && reply != "yes" {
-			return errors.New(installHelp)
+			return errors.New(setup.help)
 		}
 	}
-	if err := install(); err != nil {
-		return fmt.Errorf("failed to set up Herdr Core: %w\n%s", err, installHelp)
+	if err := setup.run(); err != nil {
+		return fmt.Errorf("failed to set up Herdr Core: %w\n%s", err, setup.help)
 	}
 	return nil
 }
@@ -96,7 +117,13 @@ func installCore(ctx context.Context, bin string) error {
 	if err := installer.Run(); err != nil {
 		return fmt.Errorf("install hc: %w", err)
 	}
-	start := exec.CommandContext(ctx, filepath.Join(bin, "herdr-core"), "server", "start")
+	return startCore(ctx, filepath.Join(bin, "herdr-core"))
+}
+
+func startCore(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	start := exec.CommandContext(ctx, path, "server", "start")
 	start.Stderr = os.Stderr
 	if err := start.Run(); err != nil {
 		return fmt.Errorf("start server: %w", err)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,8 @@ func TestOfferCore(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) {
 			var prompt strings.Builder
 			called := false
-			err := offerCore(t.Context(), strings.NewReader(tc.input), &prompt, func() error { called = true; return nil })
+			setup := coreSetup{run: func() error { called = true; return nil }}
+			err := setup.offer(t.Context(), strings.NewReader(tc.input), &prompt)
 			if called != tc.install || (err == nil) != tc.install || !strings.Contains(prompt.String(), "[y/N]") {
 				t.Fatalf("called=%v prompt=%q err=%v", called, prompt.String(), err)
 			}
@@ -28,7 +30,8 @@ func TestOfferCore(t *testing.T) {
 
 func TestCoreSetupFailure(t *testing.T) {
 	failure := errors.New("download failed")
-	err := offerCore(t.Context(), strings.NewReader("yes\n"), &strings.Builder{}, func() error { return failure })
+	setup := coreSetup{help: installHelp, run: func() error { return failure }}
+	err := setup.offer(t.Context(), strings.NewReader("yes\n"), &strings.Builder{})
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), installHelp) {
 		t.Fatal(err)
 	}
@@ -44,7 +47,8 @@ func TestCoreRedirectedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Close()
-	if err := promptCore(t.Context(), in, os.Stderr, t.TempDir()); err == nil || !strings.Contains(err.Error(), installHelp) {
+	t.Setenv("PATH", t.TempDir())
+	if err := planCore(t.Context(), t.TempDir()).prompt(t.Context(), in, os.Stderr); err == nil || !strings.Contains(err.Error(), installHelp) {
 		t.Fatal(err)
 	}
 	data := make([]byte, 4)
@@ -53,8 +57,8 @@ func TestCoreRedirectedInput(t *testing.T) {
 	}
 }
 
-func TestCoreAlreadyAvailable(t *testing.T) {
-	for _, name := range []string{"hc", "herdr-core", ".local/bin/herdr-core", "socket"} {
+func TestOfferStartInstalledCore(t *testing.T) {
+	for _, name := range []string{"hc", "herdr-core", ".local/bin/herdr-core", ".local/bin/hc"} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
@@ -63,12 +67,24 @@ func TestCoreAlreadyAvailable(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, nil, 0700); err != nil {
+			if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$@\" >> \"$HOME/calls\"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := ensureCore(t.Context(), filepath.Join(home, "socket")); err != nil {
+			setup := planCore(t.Context(), filepath.Join(home, ".local", "bin"))
+			if !strings.Contains(setup.question, "server start") {
+				t.Fatal(setup.question)
+			}
+			if err := setup.offer(t.Context(), strings.NewReader("n\n"), &strings.Builder{}); err == nil {
+				t.Fatal("expected decline")
+			}
+			if err := setup.offer(t.Context(), strings.NewReader("yes\n"), &strings.Builder{}); err != nil {
 				t.Fatal(err)
 			}
+			calls, err := os.ReadFile(filepath.Join(home, "calls"))
+			if string(calls) != "server start\n" || err != nil {
+				t.Fatalf("calls=%q err=%v", calls, err)
+			}
+
 		})
 	}
 }
@@ -80,6 +96,19 @@ func TestRejectUnverifiedInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := installCore(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatal(err)
+	}
+}
+
+func TestCoreListening(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "core.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	t.Setenv("PATH", t.TempDir())
+	if err := ensureCore(t.Context(), socket); err != nil {
 		t.Fatal(err)
 	}
 }

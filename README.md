@@ -44,11 +44,11 @@ Make sure `$HOME/.local/bin` is on your `PATH`. Run `hcr --version` to see which
 
 ### 2. Set up Herdr Core for managed tasks
 
-Run `hcr` in an interactive terminal. If HCR finds neither a Core socket nor an installed `hc` or `herdr-core` on your `PATH` or in `~/.local/bin`, it offers to install and start Herdr Core. Enter `y` or `yes` to continue. Pressing Enter declines.
+Run `hcr` in an interactive terminal. If the server is stopped, HCR offers to start it. If HCR also cannot find `hc` or `herdr-core` on your `PATH` or in `~/.local/bin`, it offers to install and start Herdr Core. Enter `y` or `yes` to continue. Pressing Enter declines.
 
 On Linux and macOS, HCR uses `curl` to download the [official installer](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/distribution/install.sh), verifies its SHA-256 checksum, and runs it for version 0.1.23 with `~/.local/bin` as the install directory. Add that directory to your `PATH` to use `hc` directly.
 
-HCR leaves existing installations alone. If Core is stopped, run `hc server start`. For CI or redirected input or stderr, [install Core manually](https://github.com/herdrdev/herdr-core#install) and start it before running managed commands. Foreground tasks and Taskfile inspection work without Core.
+HCR reuses a listening Core server without prompting. With redirected input or stderr, HCR skips both prompts. For CI, [install Core manually](https://github.com/herdrdev/herdr-core#install) and run `hc server start` before managed commands. Foreground tasks and Taskfile inspection work without Core.
 
 Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
 
