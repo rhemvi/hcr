@@ -158,7 +158,8 @@ func TestCardNavigationAndOwnedStop(t *testing.T) {
 	if !slices.Equal(s.requests, []request{{"stop", elsewhere}}) || m.rows[m.selected].Address != "t6" {
 		t.Fatalf("requests %v, %s", s.requests, m.View().Content)
 	}
-	_, refresh = m.Update(m.key("d")())
+	m.key("d")
+	_, refresh = m.Update(m.key("enter")())
 	m.Update(refresh())
 	if s.requests[1].name != "down" {
 		t.Fatal(s.requests)
@@ -548,7 +549,8 @@ func TestCleanHistoryResetsLogsAndScopesProjectShortcut(t *testing.T) {
 	if m.rows[m.selected] != elsewhere || m.key("c") != nil {
 		t.Fatal("live task offered cleanup")
 	}
-	_, refresh = m.Update(m.key("C")())
+	m.key("C")
+	_, refresh = m.Update(m.key("enter")())
 	m.Update(refresh())
 	want := []request{
 		{"clean-history", runner.Row{Root: root, ID: web.ID}},
@@ -748,5 +750,125 @@ func TestLogTailAndResize(t *testing.T) {
 	m.key("j")
 	if !strings.Contains(m.View().Content, "hello world") || strings.Contains(m.View().Content, "api") {
 		t.Fatal(m.View().Content)
+	}
+}
+
+func TestProjectConfirmation(t *testing.T) {
+	for _, key := range []string{"d", "C"} {
+		s := &tasks{rows: []runner.Row{api, elsewhere}}
+		m := setup(s)
+		m.key("down")
+		if m.key(key) != nil || m.confirm != key || m.key("s") != nil || m.key("tab") != nil {
+			t.Fatal("project confirmation did not capture input")
+		}
+		view := ansi.Strip(m.View().Content)
+		if !strings.Contains(view, root) || strings.Contains(view, elsewhere.Root) || !strings.Contains(view, "Esc cancel") || !strings.Contains(view, "Enter") {
+			t.Fatal(view)
+		}
+		if key == "d" && (!strings.Contains(view, "1 running") || !strings.Contains(view, "api")) {
+			t.Fatal(view)
+		}
+		m.key("esc")
+		if m.confirm != "" || len(s.requests) != 0 || m.rows[m.selected] != elsewhere {
+			t.Fatal("cancel changed task or selection")
+		}
+		m.key(key)
+		m.Update(tea.WindowSizeMsg{Width: 16, Height: 4})
+		if m.key("enter") != nil {
+			t.Fatal("confirmed without visible target")
+		}
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.key(key)
+		m.disconnect(errors.New("offline"))
+		if m.confirm != "" {
+			t.Fatal("confirmation survived disconnect")
+		}
+	}
+}
+
+func TestDashboardHelpAndShortLogs(t *testing.T) {
+	m := setup(&tasks{rows: []runner.Row{api}})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for _, logs := range []bool{false, true} {
+		if logs {
+			m.Update(m.key("enter")())
+		}
+		if !strings.Contains(m.View().Content, "Ctrl+] detach") {
+			t.Fatal(m.View().Content)
+		}
+		m.key("?")
+		if !strings.Contains(m.View().Content, "Keyboard shortcuts") || m.key("s") != nil || m.key("a") != nil || m.key("d") != nil || m.confirm != "" {
+			t.Fatal(m.View().Content)
+		}
+		m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+		m.key("j")
+		if m.helpOffset != 1 {
+			t.Fatal("help did not scroll")
+		}
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.key("esc")
+		if m.help || m.showOutput != logs || m.helpOffset != 0 {
+			t.Fatal("help changed view")
+		}
+	}
+	for _, key := range []string{"up", "k", "g", "home"} {
+		m.key(key)
+		if m.paused {
+			t.Fatalf("%s paused short output", key)
+		}
+	}
+	m.steps = []runner.Step{{Text: strings.Repeat("output\n", 40), Status: "Running"}}
+	m.formatOutput()
+	m.key("up")
+	if !m.paused {
+		t.Fatal("scroll did not pause")
+	}
+	_, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 60})
+	if m.paused || cmd == nil {
+		t.Fatal("resize did not resume live output")
+	}
+}
+
+func TestStableCardLayoutAndTaskSuffixes(t *testing.T) {
+	rows := []runner.Row{web, api, web, web, web, web}
+	rows[2].ID = "backend:payments:integration:setup"
+	rows[3].ID = "backend:payments:integration:cleanup"
+	rows[3].Detail = "detail"
+	m := setup(&tasks{rows: rows})
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 21}, {Width: 56, Height: 14}, {Width: 40, Height: 10}, {Width: 120, Height: 30}} {
+		m.Update(size)
+		footerHeight := len(m.footer())
+		for i := range rows {
+			m.selected = i
+			view := ansi.Strip(m.View().Content)
+			if len(m.footer()) != footerHeight || size.Width == 80 && (strings.Count(view, "╭") != 5 || !strings.Contains(view, "setup") || !strings.Contains(view, "cleanup")) {
+				t.Fatal(view)
+			}
+			for _, line := range strings.Split(view, "\n") {
+				if ansi.StringWidth(line) > size.Width {
+					t.Fatal(line)
+				}
+			}
+		}
+	}
+	for width := 3; width <= 30; width++ {
+		name := middle("测试:payments:部署:1", width)
+		if ansi.StringWidth(name) > width || !strings.HasSuffix(name, "1") {
+			t.Fatalf("width %d: %s", width, name)
+		}
+	}
+}
+
+func TestShortcutHintsStayTogether(t *testing.T) {
+	m := setup(&tasks{rows: []runner.Row{api}})
+	for width := 33; width <= 140; width++ {
+		m.width = width
+		hints := ansi.Strip(m.hints(api, true))
+		if !strings.Contains(hints, "a attach · Ctrl+] detach") || ansi.StringWidth(hints) > width || strings.Contains(hints, "…") {
+			t.Fatalf("width %d: %s", width, hints)
+		}
+	}
+	if got := ansi.Strip(hintLine(14, "? help", "C clean history", "s run")); got != "? help   s run" {
+		t.Fatal(got)
 	}
 }

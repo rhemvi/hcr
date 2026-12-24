@@ -101,12 +101,13 @@ Use `Tab` and `Shift+Tab` to switch views:
 | `↑` `↓` or `k` `j` | Scroll logs. Scrolling up pauses the view, not the process. |
 | `g` / `G` | Jump to the top / resume following live output. |
 | `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
-| `d` | Stop the current project in All or Local, **without confirmation**. |
+| `d` | Review and confirm stopping the current project in All or Local. |
 | `c` | Clear the selected task’s finished history from its card or logs. |
-| `C` | Clear the current project’s finished history in All or Local. |
+| `C` | Confirm clearing the current project’s finished history in All or Local. |
+| `?` | Show keyboard shortcuts from cards or logs. Scroll with ↑/↓ and close with `Esc` or `?`. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
 
-**`d` acts on the project where you opened HCR**, even if you selected a card from another project. It’s disabled in Global. To preview and confirm a shutdown across all projects, use `hcr kill-all`.
+**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in Global. To preview and confirm a shutdown across all projects, use `hcr kill-all`.
 
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 
@@ -126,7 +127,7 @@ hcr clean-history                   # The current project
 hcr clean-history --all             # All HCR projects in this Core session
 ```
 
-Cleanup removes finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
+The CLI commands above and the dashboard’s single-task `c` shortcut remove finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
 
 `C` targets the project where you opened the dashboard, even if another project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
 

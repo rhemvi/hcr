@@ -52,6 +52,9 @@ type dashboard struct {
 	notice      string
 	transitions map[taskKey]transition
 
+	confirm    string
+	help       bool
+	helpOffset int
 	showOutput bool
 	cancelRead context.CancelFunc
 	readID     uint64
@@ -158,6 +161,9 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	m.connected = true
 	m.reconcile(msg.rows)
 	m.setRows(msg.rows)
+	if !m.localActions() {
+		m.confirm = ""
+	}
 	var next tea.Cmd
 	if m.dirty {
 		next = m.refresh()
@@ -204,8 +210,13 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
+		m.helpOffset = min(m.helpOffset, m.helpLimit())
 		if m.showOutput {
 			m.formatOutput()
+			if m.paused && m.scroll == 0 {
+				m.paused = false
+				return m, m.readOutput()
+			}
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg.String())
@@ -260,7 +271,36 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *dashboard) key(key string) tea.Cmd {
+	if key != "ctrl+c" {
+		if m.confirm != "" {
+			action := m.confirm
+			switch key {
+			case "esc", "n", "q":
+				m.confirm = ""
+			case "enter":
+				m.confirm = ""
+				if m.localActions() && m.canConfirm() {
+					return m.action(action)
+				}
+			}
+			return nil
+		}
+		if m.help {
+			switch key {
+			case "esc", "?", "q":
+				m.help = false
+			case "up", "k":
+				m.helpOffset = max(0, m.helpOffset-1)
+			case "down", "j":
+				m.helpOffset = min(m.helpLimit(), m.helpOffset+1)
+			}
+			return nil
+		}
+	}
 	switch key {
+	case "?":
+		m.help, m.helpOffset = true, 0
+		return nil
 	case "q", "ctrl+c":
 		m.cancel()
 		if m.pending {
@@ -295,7 +335,7 @@ func (m *dashboard) key(key string) tea.Cmd {
 			m.showOutput = false
 			m.resetLogs()
 		case "g", "home", "k", "up":
-			if len(m.logs) == 0 {
+			if len(m.logs) <= m.outputHeight() {
 				return nil
 			}
 			m.paused = true
@@ -329,7 +369,11 @@ func (m *dashboard) key(key string) tea.Cmd {
 	case "enter":
 		m.showOutput = true
 		return m.readOutput()
-	case "s", "R", "d", "C":
+	case "d", "C":
+		if m.connected && !m.syncing && m.localActions() {
+			m.confirm = key
+		}
+	case "s", "R":
 		return m.action(key)
 	}
 	return nil
