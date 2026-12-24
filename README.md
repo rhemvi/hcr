@@ -151,8 +151,6 @@ hcr kill-all                       # Preview and confirm across HCR projects
 
 Use `hcr run down` to invoke a Taskfile task named `down` rather than the HCR command. `hcr up` is an ordinary task invocation. See `hcr --help` for all flags.
 
-Migrating from `.hcr.toml`? Use each `id` as a task name and convert its `argv` into a shell command under `cmds`. Quote literal arguments because Task interprets shell syntax.
-
 HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
 
 Listing, summaries, completion and dry runs don’t need Core. These inspections skip shell expressions and remote downloads, so `hcr --list --json` omits status checks. Use `hcr --init` to create a Taskfile.
