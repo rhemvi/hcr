@@ -47,7 +47,7 @@ type Row struct {
 	Root, ID, Description, Address, Status, Detail string
 	Instance                                       string
 	Live, Local, Pending                           bool
-	run                                            string
+	run, coordinator                               string
 	output                                         *taskOutput
 }
 
@@ -138,12 +138,60 @@ func status(t core.Terminal) string {
 
 type key struct{ root, id string }
 
+type executionKey struct {
+	key
+	run string
+}
+
+// A waiting task has no shell to attach to. Its coordinator is the cancellation target.
+func (r Row) ControlAddress() string {
+	if r.Pending {
+		return r.coordinator
+	}
+	return r.Address
+}
+
+func (r *Row) apply(t core.Terminal, step progress) {
+	r.Address, r.Live, r.Status, r.Detail = t.Address, t.State == "live", status(t), terminalDetail(t)
+	switch {
+	case step.State != "" && step.Address == "" && !r.Live:
+		r.Address = ""
+		r.Status, r.Detail = step.State, step.Detail
+		r.Pending = step.State == "Waiting" || step.State == "Starting"
+	case step.ignoredFailure(t):
+		r.Status, r.Detail = step.State, step.Detail
+	case !r.Live && (step.State == "Stopped" || step.State == "Failed" && step.Address != t.Address):
+		r.Status, r.Detail = step.State, step.Detail
+	case t.Address != "" && t.Address == step.Address:
+		switch {
+		case r.Live && (step.State == "Ready" || step.State == "Starting"):
+			r.Status, r.Detail = step.State, step.Detail
+		case !r.Live && step.State == "Timed out":
+			r.Status, r.Detail = step.State, step.Detail
+		case !r.Live && step.State == "Failed" && r.Status != "Stopped":
+			r.Status = step.State
+			if step.Detail != "Task failed" || r.Detail == "" || t.ExitCode != nil && *t.ExitCode == 0 {
+				r.Detail = step.Detail
+			}
+		case r.Live && (step.State == "Failed" || step.State == "Timed out"):
+			r.Detail = step.Detail
+		}
+	}
+}
+
+func finishedLater(a, b core.Terminal) bool {
+	if a.FinishedMS != b.FinishedMS {
+		return a.FinishedMS > b.FinishedMS
+	}
+	return newer(a, b)
+}
+
 func (s *Service) List(ctx context.Context) ([]Row, error) {
 	records, err := s.records(ctx)
 	if err != nil {
 		return nil, err
 	}
-	apps := make(map[key]core.Terminal)
+	apps := make(map[executionKey]core.Terminal)
 	runs := make(map[string]core.Terminal)
 	byAddress := make(map[string]core.Terminal)
 	var siblings []core.Terminal
@@ -158,7 +206,7 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 			byAddress[t.Address] = t
 		default:
 			byAddress[t.Address] = t
-			k := key{root, t.Labels[commandLabel]}
+			k := executionKey{key{root, t.Labels[commandLabel]}, t.Labels[runLabel]}
 			current := apps[k]
 			if t.State == "live" && current.State == "live" {
 				if newer(current, t) {
@@ -170,64 +218,72 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 			}
 		}
 	}
-	metadata, err := s.progress(ctx, runs, apps)
+	metadata, err := s.progress(ctx, runs, apps, byAddress)
 	if err != nil {
 		return nil, err
 	}
-	rows := s.Commands()
-	fill := func(row *Row, k key) {
-		t, step := apps[k], metadata[k]
-		row.Address, row.Live, row.Status, row.run = t.Address, t.State == "live", status(t), t.Labels[runLabel]
-		row.Detail = terminalDetail(t)
-		if step.State != "" && step.Address == "" && !row.Live && (t.Address == "" || step.run == row.run || newer(runs[step.run], t)) {
-			row.Address = ""
-			row.run = step.run
-			row.Status, row.Detail = step.State, step.Detail
-			row.Pending = step.State == "Waiting" || step.State == "Starting"
-		} else if step.ignoredFailure(t) {
-			row.Status, row.Detail = step.State, step.Detail
-		} else if !row.Live && step.run == row.run && step.State == "Stopped" {
-			row.Status, row.Detail = step.State, step.Detail
-		} else if !row.Live && step.run == row.run && step.State == "Failed" && step.Address != t.Address {
-			row.Status, row.Detail = step.State, step.Detail
-		} else if t.Address != "" && t.Address == step.Address {
-			switch {
-			case row.Live && (step.State == "Ready" || step.State == "Starting"):
-				row.Status, row.Detail = step.State, step.Detail
-			case !row.Live && step.State == "Timed out":
-				row.Status, row.Detail = step.State, step.Detail
-			case !row.Live && step.State == "Failed" && row.Status != "Stopped":
-				row.Status = step.State
-				if step.Detail != "Task failed" || row.Detail == "" || t.ExitCode != nil && *t.ExitCode == 0 {
-					row.Detail = step.Detail
-				}
-			case row.Live && (step.State == "Failed" || step.State == "Timed out"):
-				row.Detail = step.Detail
-			}
-		}
-		row.setOutput(step, byAddress)
-	}
-	local := make(map[key]bool, len(rows))
-	for i := range rows {
-		k := key{s.Root(), rows[i].ID}
-		local[k] = true
-		fill(&rows[i], k)
-	}
-	count := len(rows)
 	for k := range metadata {
 		if _, ok := apps[k]; !ok {
 			apps[k] = core.Terminal{}
 		}
 	}
-	for k := range apps {
-		if local[k] {
+	active := func(k executionKey) bool {
+		step := metadata[k]
+		return apps[k].State == "live" || step.Address == "" && (step.State == "Waiting" || step.State == "Starting")
+	}
+	result := func(k executionKey) core.Terminal {
+		run := runs[cmp.Or(metadata[k].run, k.run)]
+		if run.FinishedMS == 0 && apps[k].Address != "" {
+			return apps[k]
+		}
+		return run
+	}
+	primary := make(map[key]executionKey)
+	var parallel []executionKey
+	for k, t := range apps {
+		old, ok := primary[k.key]
+		if !ok {
+			primary[k.key] = k
 			continue
 		}
-		row := Row{Root: k.root, ID: k.id}
-		fill(&row, k)
-		if row.Live || row.Pending || runs[row.run].State == "live" {
+		currentActive, oldActive := active(k), active(old)
+		switch {
+		case currentActive && oldActive:
+			oldLive, live := apps[old].State == "live", t.State == "live"
+			if live && !oldLive || live == oldLive && newer(runs[k.run], runs[old.run]) {
+				primary[k.key], k = k, old
+			}
+			parallel = append(parallel, k)
+		case currentActive || !oldActive && finishedLater(result(k), result(old)):
+			primary[k.key] = k
+		}
+	}
+	fill := func(row *Row, k executionKey) {
+		row.run, row.coordinator = k.run, runs[k.run].Address
+		row.apply(apps[k], metadata[k])
+		row.setOutput(metadata[k], byAddress)
+	}
+	rows := s.Commands()
+	for i := range rows {
+		id := key{s.Root(), rows[i].ID}
+		if k, ok := primary[id]; ok {
+			fill(&rows[i], k)
+			delete(primary, id)
+		}
+	}
+	count := len(rows)
+	for _, k := range primary {
+		if active(k) || runs[k.run].State == "live" {
+			row := Row{Root: k.root, ID: k.id}
+			fill(&row, k)
 			rows = append(rows, row)
 		}
+	}
+	for _, k := range parallel {
+		row := Row{Root: k.root, ID: k.id}
+		fill(&row, k)
+		row.Instance = row.ControlAddress()
+		rows = append(rows, row)
 	}
 	for _, t := range siblings {
 		row := Row{
@@ -243,8 +299,19 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	return rows, nil
 }
 
-// Keep the newest finished state per task, including failures with no application terminal.
-func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, apps map[key]core.Terminal) (map[key]progress, error) {
+// Only a service recheck may report on another run's terminal. Keep its original command log.
+func serviceProgress(runs map[string]core.Terminal, current, other progress) progress {
+	if newer(runs[other.run], runs[current.run]) {
+		current, other = other, current
+	}
+	if len(current.Steps) == 0 {
+		current.Steps, current.Omitted = other.Steps, other.Omitted
+	}
+	return current
+}
+
+// Keep concurrent runs separate until their task states and terminals have been paired.
+func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, apps map[executionKey]core.Terminal, byAddress map[string]core.Terminal) (map[executionKey]progress, error) {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
 	for run, revision := range s.seen {
@@ -252,38 +319,49 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			delete(s.seen, run)
 		}
 	}
-	metadata := make(map[key]progress)
-	visible := func(k key, step progress) bool {
-		app := apps[k]
-		return step.Address != "" || app.State != "live" || app.Labels[readyLabel] != "1" || app.Labels[runLabel] == step.run
-	}
-	for k, step := range s.finished {
-		if _, ok := s.seen[step.run]; ok && visible(k, step) {
-			metadata[k] = step
-		} else {
-			delete(s.finished, k)
-		}
-	}
 	needed := make(map[string]bool)
-	for _, t := range apps {
-		needed[t.Labels[runLabel]] = true
+	services := make(map[key]core.Terminal)
+	for k, t := range apps {
+		needed[k.run] = true
+		if t.State == "live" && t.Labels[readyLabel] == "1" {
+			services[k.key] = t
+		}
 	}
-	merge := func(dst map[key]progress, k key, step progress) {
-		if !visible(k, step) {
-			return
-		}
-		old, ok := dst[k]
-		if ok && !newer(runs[step.run], runs[old.run]) {
-			if old.Address != "" && old.Address == step.Address && len(old.Steps) == 0 {
-				old.Steps, old.Omitted = step.Steps, step.Omitted
-				dst[k] = old
+	metadata := make(map[executionKey]progress)
+	index := func(id key, step progress) {
+		k := executionKey{id, step.run}
+		if service := byAddress[step.Address]; service.Labels[readyLabel] == "1" && service.Labels[rootLabel] == id.root && service.Labels[commandLabel] == id.id {
+			k.run = service.Labels[runLabel]
+			if old, ok := metadata[k]; ok && old.Address == step.Address {
+				step = serviceProgress(runs, step, old)
 			}
+		}
+		metadata[k] = step
+	}
+	for id, step := range s.finished {
+		if _, ok := s.seen[step.run]; !ok {
+			delete(s.finished, id)
+		}
+	}
+	add := func(id key, step progress) {
+		service := services[id]
+		if service.Address != "" && step.Address == "" && step.run != service.Labels[runLabel] {
 			return
 		}
-		if step.Address != "" && step.Address == old.Address && len(step.Steps) == 0 {
-			step.Steps, step.Omitted = old.Steps, old.Omitted
+		if runs[step.run].State == "live" {
+			index(id, step)
+			return
 		}
-		dst[k] = step
+		old, ok := s.finished[id]
+		if service.Address != "" && step.Address != service.Address {
+			return
+		}
+		if ok && old.Address == step.Address && byAddress[step.Address].Labels[readyLabel] == "1" {
+			step = serviceProgress(runs, step, old)
+		} else if ok && service.Address == "" && !finishedLater(runs[step.run], runs[old.run]) {
+			return
+		}
+		s.finished[id] = step
 	}
 	for run, t := range runs {
 		root := t.Labels[rootLabel]
@@ -295,17 +373,18 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			return nil, err
 		}
 		target := key{root, t.Labels[targetLabel]}
-		if target.id != "" && doc.Tasks[target.id].State == "" && apps[target].Labels[runLabel] != run {
+		if target.id != "" && doc.Tasks[target.id].State == "" && apps[executionKey{target, run}].Address == "" {
 			if t.State != "live" {
-				step := progress{run: run, State: status(t), Detail: terminalDetail(t)}
-				merge(s.finished, target, step)
-				merge(metadata, target, step)
+				add(target, progress{run: run, State: status(t), Detail: terminalDetail(t)})
 			} else if !doc.Done {
-				merge(metadata, target, progress{run: run, State: "Waiting"})
+				add(target, progress{run: run, State: "Waiting"})
 			}
 		}
 		for id, step := range doc.Tasks {
-			k := key{root, id}
+			if step.Joining {
+				continue
+			}
+			k := executionKey{key{root, id}, run}
 			step.run = run
 			if !doc.Done && step.State == "Running" && apps[k].State != "live" {
 				step.State, step.Address = "Waiting", ""
@@ -313,14 +392,14 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			if !doc.Done && t.State != "live" && (step.State == "Waiting" || step.State == "Starting") {
 				step.State, step.Detail = "Failed", "Orchestrator interrupted"
 			}
-			if t.State != "live" {
-				merge(s.finished, k, step)
-			}
-			merge(metadata, k, step)
+			add(k.key, step)
 		}
 		if t.State != "live" {
 			s.seen[run] = t.Labels[historyLabel]
 		}
+	}
+	for id, step := range s.finished {
+		index(id, step)
 	}
 	return metadata, nil
 }

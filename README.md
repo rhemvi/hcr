@@ -106,9 +106,9 @@ Use `Tab` and `Shift+Tab` to switch views:
 
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 
-`Enter` shows the latest managed run of the selected task. Commands appear in execution order with their terminal addresses, output and results. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
+`Enter` shows the selected run’s commands in execution order with their terminal addresses, output and results. Overlapping runs have separate cards while active. Once all runs finish, the dashboard shows the one that finished last. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
 
-When a command calls another task, the parent shows **Waiting** while the nested task runs. Earlier command logs remain available. Stop the waiting parent with `s` or `hcr kill TASK` to cancel the run, including the remaining commands.
+When a command calls another task, the parent shows **Waiting** while the nested task runs. Earlier command logs remain available. Stop the waiting parent with `s` or `hcr kill TASK` to cancel the run, including the remaining commands. To choose between waiting runs of the same task, use `hcr kill ADDRESS` with the coordinator address shown on the card or in `hcr ls`. The address cancels that entire run, not just one dependency.
 
 If `ignore_error: true` lets a task finish successfully, its card shows **Completed**. The command log keeps the nonzero exit code and marks the error as ignored, even when the command announcement is silent.
 

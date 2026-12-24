@@ -139,7 +139,7 @@ func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]st
 	return [cardHeight]string{
 		frame.Render(corner + strings.Repeat(edge, width-2) + end),
 		line(pair(light+" "+label.Render(singleLine(row.ID)), status, inside)),
-		line(muted.Render(pair(location, singleLine(row.Address), inside))),
+		line(muted.Render(pair(location, singleLine(row.ControlAddress()), inside))),
 		line(singleLine(row.Description)),
 		frame.Render(base),
 	}

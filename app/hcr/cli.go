@@ -228,7 +228,7 @@ func lifecycle(ctx context.Context, s *runner.Service, o options, input *os.File
 		fmt.Fprintln(w, "PROJECT\tTASK\tTERMINAL\tSTATE")
 		for _, row := range rows {
 			if row.Live || row.Pending {
-				fmt.Fprintf(w, "%q\t%q\t%s\t%s\n", row.Root, row.ID, row.Address, row.Status)
+				fmt.Fprintf(w, "%q\t%q\t%s\t%s\n", row.Root, row.ID, row.ControlAddress(), row.Status)
 			}
 		}
 		return w.Flush()

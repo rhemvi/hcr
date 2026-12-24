@@ -103,7 +103,7 @@ func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, err
 			return "", nil
 		}
 		if !joined {
-			e.update(id, progress{State: "Waiting", Detail: "Waiting for service startup"})
+			e.update(id, progress{State: "Waiting", Detail: "Waiting for service startup", Joining: true})
 			joined = true
 		}
 		select {

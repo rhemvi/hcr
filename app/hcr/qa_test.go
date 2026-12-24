@@ -126,9 +126,20 @@ func (q qaCore) project(t *testing.T, tasks string) *runner.Service {
 	return s
 }
 
-func qaLaunch(t *testing.T, s *runner.Service, task string) string {
+func (q qaCore) cli(t *testing.T, s *runner.Service, args ...string) string {
 	t.Helper()
-	term, err := s.Launch(t.Context(), []string{task})
+	cmd := exec.CommandContext(t.Context(), q.binary, args...)
+	cmd.Dir, cmd.Env = s.Root(), q.env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("hcr %v: %v: %s", args, err, out)
+	}
+	return string(out)
+}
+
+func qaLaunch(t *testing.T, s *runner.Service, args ...string) string {
+	t.Helper()
+	term, err := s.Launch(t.Context(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +187,8 @@ func TestQAManaged(t *testing.T) {
 		t.Fatalf("missing private Core socket %s: %v", socket, err)
 	}
 	t.Run("parallel", q.parallel)
+	t.Run("overlapping-parents", q.overlappingParents)
+	t.Run("overlapping-output", q.overlappingOutput)
 	t.Run("nested", q.nested)
 	t.Run("ignored-errors", q.ignoredErrors)
 	t.Run("readiness", q.readiness)
@@ -308,24 +321,14 @@ func (q qaCore) nested(t *testing.T) {
 					t.Fatalf("missing first command output while waiting: %+v", steps)
 				}
 			}
-			cli := func(args ...string) string {
-				t.Helper()
-				cmd := exec.CommandContext(t.Context(), q.binary, args...)
-				cmd.Dir, cmd.Env = s.Root(), q.env
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					t.Fatalf("hcr %v: %v: %s", args, err, out)
-				}
-				return string(out)
-			}
-			if list := cli("ls"); !strings.Contains(list, `"deploy"`) || !strings.Contains(list, "Waiting") || !strings.Contains(list, `"build"`) || !strings.Contains(list, "Running") {
+			if list := q.cli(t, s, "ls"); !strings.Contains(list, `"deploy"`) || !strings.Contains(list, "Waiting") || !strings.Contains(list, `"build"`) || !strings.Contains(list, "Running") {
 				t.Fatalf("missing waiting parent or running child:\n%s", list)
 			}
 			switch tc.action {
 			case "kill", "child-first":
-				cli("kill", "deploy")
+				q.cli(t, s, "kill", "deploy")
 			case "down":
-				cli("down")
+				q.cli(t, s, "down")
 			default:
 				unblock()
 			}
@@ -344,6 +347,120 @@ func (q qaCore) nested(t *testing.T) {
 				qaTrace(t, s.Root(), "before", "child")
 			}
 		})
+	}
+}
+
+func (q qaCore) overlappingParents(t *testing.T) {
+	for _, second := range []string{"running", "waiting"} {
+		t.Run(second, func(t *testing.T) {
+			nested, entered, release := qaGate(t)
+			command, running, _ := qaGate(t)
+			s := q.project(t, `  job:
+    cmds:
+      - 'echo BEGIN-{{.ID}}; if test "{{.MODE}}" = running; then curl --noproxy "*" -fsS `+command+`; fi'
+      - task: nested
+      - 'touch {{.ID}}.end'
+  nested: {cmds: ['curl --noproxy "*" -fsS `+nested+`']}
+`)
+			a := qaLaunch(t, s, "job", "ID=A", "MODE=waiting")
+			entered()
+			parent := qaRow(t, s, "job", "Waiting")
+			b := qaLaunch(t, s, "job", "ID=B", "MODE="+second)
+			if second == "running" {
+				running()
+			} else {
+				entered()
+			}
+			rows, err := s.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var target string
+			var foundA bool
+			for _, row := range rows {
+				if row.ID != "job" {
+					continue
+				}
+				if row.SameRun(parent) {
+					foundA = row.Pending && row.ControlAddress() == a
+				} else {
+					target = row.ControlAddress()
+				}
+			}
+			list := q.cli(t, s, "ls")
+			if !foundA || target == "" || second == "waiting" && target != b || strings.Count(list, `"job"`) != 2 || !strings.Contains(list, target) {
+				t.Fatalf("cannot target both runs independently: %+v\n%s", rows, list)
+			}
+			q.cli(t, s, "kill", target)
+			q.wait(t, b, false)
+			remaining := qaRow(t, s, "job", "Waiting")
+			steps := s.Read(t.Context(), remaining, nil)
+			if !remaining.SameRun(parent) || len(steps) != 1 || !strings.Contains(steps[0].Text, "BEGIN-A") {
+				t.Fatalf("lost waiting run A: %+v, %+v", remaining, steps)
+			}
+			if list = q.cli(t, s, "ls"); strings.Count(list, `"job"`) != 1 || !strings.Contains(list, a) || !strings.Contains(list, "Waiting") {
+				t.Fatal(list)
+			}
+			q.cli(t, s, "kill", "job")
+			q.wait(t, a, false)
+			release()
+			if row := qaRow(t, s, "job", "Stopped"); !row.SameRun(parent) {
+				t.Fatalf("wrong final run: %+v", row)
+			}
+			for _, name := range []string{"A.end", "B.end"} {
+				if _, err := os.Stat(filepath.Join(s.Root(), name)); !os.IsNotExist(err) {
+					t.Fatalf("canceled job continued: %s: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+func (q qaCore) overlappingOutput(t *testing.T) {
+	first, startedA, finishA := qaGate(t)
+	second, startedB, finishB := qaGate(t)
+	s := q.project(t, `  job:
+    cmds:
+      - 'echo BEGIN-{{.ID}}'
+      - cmd: 'curl --noproxy "*" -fsS {{.GATE}}; echo END-{{.ID}}; exit {{.CODE}}'
+        ignore_error: true
+`)
+	a := qaLaunch(t, s, "job", "ID=A", "GATE="+first, "CODE=19")
+	startedA()
+	original := qaRow(t, s, "job", "Running")
+	b := qaLaunch(t, s, "job", "ID=B", "GATE="+second, "CODE=0")
+	startedB()
+	rows, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected two live jobs: %+v", rows)
+	}
+	for _, row := range rows {
+		id := "B"
+		if row.SameRun(original) {
+			id = "A"
+		}
+		steps := s.Read(t.Context(), row, nil)
+		if len(steps) != 2 || !strings.Contains(steps[0].Text, "BEGIN-"+id) || steps[1].Address != row.Address {
+			t.Fatalf("wrong live output for %s: %+v", id, steps)
+		}
+	}
+	finishB()
+	q.wait(t, b, true)
+	if row := qaRow(t, s, "job", "Running"); !row.SameRun(original) {
+		t.Fatalf("completed B hid live A: %+v", row)
+	}
+	finishA()
+	q.wait(t, a, true)
+	for range 2 {
+		row := qaRow(t, s, "job", "Completed")
+		steps := s.Read(t.Context(), row, nil)
+		if !row.SameRun(original) || len(steps) != 2 || !strings.Contains(steps[0].Text, "BEGIN-A") ||
+			!strings.Contains(steps[1].Text, "END-A") || !steps[1].Ignored || steps[1].Detail != "Exit code 19" {
+			t.Fatalf("lost last finisher's ignored exit or history: %+v, %+v", row, steps)
+		}
 	}
 }
 

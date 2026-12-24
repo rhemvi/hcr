@@ -171,14 +171,14 @@ func TestRun(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
-	client := expectRPC(t, "terminal.list", `{"all":true,"labels":{"hcr.project":"abc"}}`, `{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t2","state":"finished","exit_code":0,"reason":"exited","created_ms":9},{"address":"remote/t3","signal":15}],"hidden_finished":0}}`)
+	client := expectRPC(t, "terminal.list", `{"all":true,"labels":{"hcr.project":"abc"}}`, `{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t2","state":"finished","exit_code":0,"reason":"exited","created_ms":9,"finished_ms":21},{"address":"remote/t3","signal":15}],"hidden_finished":0}}`)
 	got, err := client.List(t.Context(), map[string]string{"hcr.project": "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	zero, signal := 0, 15
 	want := []Terminal{
-		{Address: "t2", State: "finished", ExitCode: &zero, Reason: "exited", CreatedMS: 9},
+		{Address: "t2", State: "finished", ExitCode: &zero, Reason: "exited", CreatedMS: 9, FinishedMS: 21},
 		{Address: "remote/t3", Signal: &signal},
 	}
 	if !reflect.DeepEqual(got, want) {

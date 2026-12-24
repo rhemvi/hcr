@@ -46,6 +46,7 @@ type progress struct {
 	Detail  string        `json:"detail,omitempty"`
 	Steps   []commandStep `json:"steps,omitempty"`
 	Omitted bool          `json:"omitted,omitempty"`
+	Joining bool          `json:"joining,omitempty"`
 	run     string
 	failure string
 }

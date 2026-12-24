@@ -19,15 +19,16 @@ type Client struct {
 }
 
 type Terminal struct {
-	Argv      []string          `json:"argv"`
-	Address   string            `json:"address"`
-	Name      string            `json:"name"`
-	State     string            `json:"state"`
-	Reason    string            `json:"reason"`
-	CreatedMS uint64            `json:"created_ms"`
-	ExitCode  *int              `json:"exit_code"`
-	Signal    *int              `json:"signal"`
-	Labels    map[string]string `json:"labels"`
+	Argv       []string          `json:"argv"`
+	Address    string            `json:"address"`
+	Name       string            `json:"name"`
+	State      string            `json:"state"`
+	Reason     string            `json:"reason"`
+	CreatedMS  uint64            `json:"created_ms"`
+	FinishedMS uint64            `json:"finished_ms"`
+	ExitCode   *int              `json:"exit_code"`
+	Signal     *int              `json:"signal"`
+	Labels     map[string]string `json:"labels"`
 }
 
 type RunParams struct {

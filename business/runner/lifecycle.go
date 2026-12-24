@@ -23,11 +23,11 @@ func (s *Service) Find(ctx context.Context, id string) (Row, error) {
 		}
 	}
 	for _, r := range rows {
-		if r.Address == id && r.Live {
+		if (r.Live || r.Pending) && r.ControlAddress() == id {
 			return r, nil
 		}
 	}
-	return Row{}, fmt.Errorf("no HCR task %q in %s or live terminal with that address", id, s.Root())
+	return Row{}, fmt.Errorf("no HCR task %q in %s or active task with that address", id, s.Root())
 }
 
 func (s *Service) Start(ctx context.Context, row Row) error {

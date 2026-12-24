@@ -78,7 +78,7 @@ func (m *dashboard) filter(switched bool) {
 		m.rows = m.active
 	}
 	m.groups = m.groups[:0]
-	found := false
+	match := -1
 	for i, row := range m.rows {
 		if i == 0 || m.rows[i-1].Root != row.Root {
 			m.groups = append(m.groups, projectGroup{root: row.Root, first: i})
@@ -90,21 +90,29 @@ func (m *dashboard) filter(switched bool) {
 		} else if row.Pending {
 			group.pending++
 		}
-		if keyOf(row) == keyOf(previous) {
-			found = true
-			m.selected = i
-			if !row.SameRun(previous) {
-				m.resetLogs()
-			} else if !row.SameOutput(previous) {
-				m.stopRead()
-				m.complete = false
-				if !m.paused {
-					m.logs = nil
-				}
-			}
+		if row.Root != previous.Root || row.ID != previous.ID {
+			continue
+		}
+		if match < 0 && row.Instance == previous.Instance {
+			match = i
+		}
+		if row.SameRun(previous) && (match < 0 || !m.rows[match].SameRun(previous) || row.Address == previous.Address) {
+			match = i
 		}
 	}
-	if !found {
+	if match >= 0 {
+		m.selected = match
+		row := m.rows[match]
+		if !row.SameRun(previous) {
+			m.resetLogs()
+		} else if !row.SameOutput(previous) {
+			m.stopRead()
+			m.complete = false
+			if !m.paused {
+				m.logs = nil
+			}
+		}
+	} else {
 		m.selected = max(0, min(m.selected, len(m.rows)-1))
 		if switched {
 			m.selected = 0
