@@ -44,6 +44,15 @@ func fit(text string, width int) string {
 	return ansi.Truncate(text, width, "…")
 }
 
+func middle(text string, width int) string {
+	size := ansi.StringWidth(text)
+	if size <= width || width < 3 {
+		return fit(text, width)
+	}
+	suffix := ansi.Cut(text, size-width/2, size)
+	return ansi.Cut(text, 0, width-1-ansi.StringWidth(suffix)) + "…" + suffix
+}
+
 func pair(left, right string, width int) string {
 	if width <= 0 {
 		return ""
@@ -138,7 +147,7 @@ func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]st
 	}
 	return [cardHeight]string{
 		frame.Render(corner + strings.Repeat(edge, width-2) + end),
-		line(pair(light+" "+label.Render(singleLine(row.ID)), status, inside)),
+		line(pair(light+" "+label.Render(middle(singleLine(row.ID), inside-3-ansi.StringWidth(status))), status, inside)),
 		line(muted.Render(pair(location, singleLine(row.ControlAddress()), inside))),
 		line(singleLine(row.Description)),
 		frame.Render(base),
@@ -207,7 +216,7 @@ func (m *dashboard) grid(height int) []string {
 	if height <= cardHeight || m.width < 20 {
 		row := m.rows[m.selected]
 		light, status, _ := m.status(row)
-		return []string{light + " " + accent.Render(singleLine(row.ID)) + "  " + status}
+		return []string{light + " " + accent.Render(middle(singleLine(row.ID), max(3, m.width-4-ansi.StringWidth(status)))) + "  " + status}
 	}
 	cols := m.columns()
 	width := min(42, (m.width-cols+1)/cols)
@@ -257,6 +266,83 @@ func (m *dashboard) grid(height int) []string {
 	return lines
 }
 
+func (m *dashboard) hints(row runner.Row, available bool, limit int) []string {
+	keys := []string{"? help"}
+	if available && row.Live && row.Address != "" {
+		keys = append(keys, "a attach · Ctrl+] detach")
+	}
+	if m.showOutput {
+		keys = append(keys, "Esc cards", "G tail")
+	} else {
+		keys = append(keys, "Enter logs")
+	}
+	if available {
+		if !m.showOutput {
+			if row.Live || row.Pending {
+				keys = append(keys, "s stop")
+			} else if row.Local {
+				keys = append(keys, "s start")
+			}
+		}
+		if !m.showOutput && row.Local {
+			keys = append(keys, "R restart")
+		}
+		if row.CanCleanHistory() {
+			keys = append(keys, "c clean history")
+		}
+	}
+	keys = append(keys, "q quit")
+	if m.showOutput {
+		keys = append(keys, "↑↓/kj scroll", "g top")
+	} else {
+		keys = append(keys, "←↓↑→/hjkl move")
+		if m.connected && !m.syncing && m.localActions() {
+			keys = append(keys, "d stop local project", "C clean project history")
+		}
+	}
+	keys = append(keys, "r refresh")
+	return hintLines(m.width, limit, keys...)
+}
+
+func hintLines(width, limit int, keys ...string) []string {
+	const gap = "   "
+	lines := make([]string, 0, limit)
+	var line strings.Builder
+	used := 0
+	for _, key := range keys {
+		size := ansi.StringWidth(key)
+		if size > width {
+			continue
+		}
+		if used > 0 && used+len(gap)+size > width {
+			if len(lines)+1 == limit {
+				continue
+			}
+			lines = append(lines, muted.Render(line.String()))
+			line.Reset()
+			used = 0
+		}
+		if used > 0 {
+			line.WriteString(gap)
+			used += len(gap)
+		}
+		line.WriteString(key)
+		used += size
+	}
+	return append(lines, muted.Render(line.String()))
+}
+
+// Keep the grid stable across selections and give complete card rows priority over extra hints.
+func (m *dashboard) cardFooterHeight() int {
+	const header, minimum, maximum = 2, 3, 5
+	space := m.height - header
+	grid := len(m.groups) + len(m.bands)*cardHeight
+	if grid > space-minimum {
+		grid = 1 + max(1, (space-minimum-1)/cardHeight)*cardHeight
+	}
+	return max(minimum, min(maximum, space-grid))
+}
+
 func (m *dashboard) footer() []string {
 	var lines []string
 	switch {
@@ -267,49 +353,40 @@ func (m *dashboard) footer() []string {
 	case m.notice != "":
 		lines = append(lines, warning.Render(m.notice))
 	}
-	keys := ""
-	if len(m.rows) > 0 {
-		row := m.rows[m.selected]
-		transitioning := m.transitions[keyOf(row)].status != ""
-		if m.showOutput {
-			if summary := outputSummary(row); !transitioning && summary != "" {
-				lines = append(lines, strings.Split(ansi.Wordwrap(summary, max(1, m.width), ""), "\n")...)
-			}
-			keys = "Esc cards   ↑↓/kj scroll   g top   G tail   "
-		} else {
-			lines = append(lines, pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Root), muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows))), m.width))
-			if description := strings.TrimSpace(singleLine(row.Description)); description != "" {
-				lines = append(lines, description)
-			}
-			if !transitioning && row.Detail != "" {
-				lines = append(lines, singleLine(row.Detail))
-			}
-			keys = "←↓↑→/hjkl move   Enter logs   "
-		}
-		if m.connected && !m.syncing && !transitioning {
-			if row.Live && row.Address != "" {
-				keys += "a attach   "
-			}
-			if row.CanCleanHistory() {
-				keys += "c clean history   "
-			}
-			if !m.showOutput {
-				if row.Live || row.Pending {
-					keys += "s stop   "
-				} else if row.Local {
-					keys += "s start   "
-				}
-				if row.Local {
-					keys += "R restart   "
-				}
-				if m.localActions() {
-					keys += "d stop local project   C clean project history   "
-				}
-			}
-		}
+	if len(m.rows) == 0 {
+		return append(lines, hintLines(m.width, 1, "? help", "q quit", "r refresh")...)
 	}
-	keys += "r refresh   q quit"
-	return append(lines, strings.Split(ansi.Wordwrap(muted.Render(keys), max(1, m.width), ""), "\n")...)
+	row := m.rows[m.selected]
+	transitioning := m.transitions[keyOf(row)].status != ""
+	available := m.connected && !m.syncing && !transitioning
+	if m.showOutput {
+		if summary := outputSummary(row); !transitioning && summary != "" {
+			lines = append(lines, strings.Split(ansi.Wordwrap(summary, max(1, m.width), ""), "\n")...)
+		}
+		limit := max(1, min(2, m.height-len(lines)-3))
+		return append(lines, m.hints(row, available, limit)...)
+	}
+	count := muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows)))
+	name := middle(singleLine(row.ID), max(3, m.width-ansi.StringWidth(count)-1))
+	lines = append(lines, pair(accent.Render(name)+"  "+singleLine(row.Root), count, m.width))
+	budget := m.cardFooterHeight()
+	hints := m.hints(row, available, min(2, budget-2))
+	slots := budget - len(hints)
+	detail := singleLine(row.Detail)
+	if transitioning {
+		detail = ""
+	}
+	description := strings.TrimSpace(singleLine(row.Description))
+	if description != "" && len(lines) < slots && (detail == "" || len(lines)+1 < slots) {
+		lines = append(lines, description)
+	}
+	if detail != "" && len(lines) < slots {
+		lines = append(lines, detail)
+	}
+	for len(lines) < slots {
+		lines = append(lines, "")
+	}
+	return append(lines, hints...)
 }
 
 func outputSummary(row runner.Row) string {
@@ -403,11 +480,12 @@ func (m *dashboard) outputLines(height int) []string {
 	row := m.rows[m.selected]
 	mode := ""
 	if m.paused {
-		mode = warning.Render("Paused")
+		mode = warning.Render("Paused · G resume")
 	} else if row.Live && m.connected {
 		mode = good.Render("● LIVE")
 	}
-	lines := []string{pair(accent.Render(singleLine(row.ID))+"  "+singleLine(row.Description), mode, m.width)}
+	name := middle(singleLine(row.ID), max(3, m.width-ansi.StringWidth(mode)-1))
+	lines := []string{pair(accent.Render(name)+"  "+singleLine(row.Description), mode, m.width)}
 	if !row.HasOutput() {
 		switch {
 		case row.Pending:
@@ -437,6 +515,18 @@ func (m *dashboard) View() tea.View {
 	if m.width <= 0 || m.height <= 0 {
 		return view
 	}
+	if m.help || m.confirm != "" && !m.canConfirm() {
+		panel := []string{"Esc cancel", "Enlarge terminal"}
+		if m.help {
+			panel = m.helpPanel()
+		}
+		panel = panel[:min(len(panel), m.height)]
+		for i, line := range panel {
+			panel[i] = fit(line, m.width)
+		}
+		view.SetContent(strings.Join(panel, "\n"))
+		return view
+	}
 	footer := m.footer()
 	lines := []string{m.header()}
 	if !m.showOutput {
@@ -450,6 +540,10 @@ func (m *dashboard) View() tea.View {
 		body = m.grid(height)
 	}
 	lines = append(lines, body[:min(len(body), height)]...)
+	if m.confirm != "" {
+		view.SetContent(m.confirmationPanel(strings.Join(lines, "\n")))
+		return view
+	}
 	for len(lines)+len(footer) < m.height {
 		lines = append(lines, "")
 	}

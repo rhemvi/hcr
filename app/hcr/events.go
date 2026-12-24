@@ -47,6 +47,7 @@ func (m *dashboard) disconnect(err error) tea.Cmd {
 	m.cancelWatch = nil
 	m.watchCtx = nil
 	m.generation++
+	m.confirm = ""
 	m.connected = false
 	m.listErr = err
 	m.stopRead()
