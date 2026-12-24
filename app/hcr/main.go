@@ -14,6 +14,8 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
+const coreVersion = "0.1.23"
+
 func main() {
 	if err := run(); err != nil {
 		if code, ok := errors.AsType[interp.ExitStatus](err); ok {

@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	coreVersion     = "0.1.23"
 	installerURL    = "https://raw.githubusercontent.com/herdrdev/herdr-core/d21484342a1431b018f41e753b328ad049983649/distribution/install.sh"
 	installerSHA256 = "9d29a920d796d11b00fde9ab0958b616179d88acc25edf0fde8b574bde0227d2"
 	installHelp     = "install Herdr Core from https://github.com/herdrdev/herdr-core#install and run 'hc server start'"
