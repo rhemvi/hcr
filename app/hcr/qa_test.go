@@ -179,6 +179,7 @@ func TestQAManaged(t *testing.T) {
 	t.Run("nested", q.nested)
 	t.Run("ignored-errors", q.ignoredErrors)
 	t.Run("readiness", q.readiness)
+	t.Run("shared-startup", q.sharedStartup)
 	t.Run("timeout", func(t *testing.T) {
 		s := q.project(t, `  service:
     cmds: ['echo started >> trace; sleep 30']
@@ -404,6 +405,112 @@ func (q qaCore) parallel(t *testing.T) {
 			}
 			if tc.calls == 2 && targets != "a"+tc.second && targets != tc.second+"a" || tc.calls == 1 && targets != "a" && targets != tc.second {
 				t.Fatalf("wrong build targets: %s", targets)
+			}
+		})
+	}
+}
+
+func (q qaCore) waitForStartupJoin(t *testing.T, address string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run, err := q.client.Get(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var doc struct {
+			Tasks map[string]struct{ State string }
+			Done  bool
+		}
+		if _, err := q.client.DocGet(ctx, run.Name, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Tasks["service"].State == "Waiting" && !doc.Done {
+			return
+		}
+		if doc.Done {
+			t.Fatalf("second run finished during preparation: %+v", doc)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("second run did not wait for service startup: %+v", doc)
+		case <-ticker.C:
+		}
+	}
+}
+
+func (q qaCore) sharedStartup(t *testing.T) {
+	for _, action := range []string{"ready", "failure", "cancel-waiter"} {
+		t.Run(action, func(t *testing.T) {
+			prepare, preparing, release := qaGate(t)
+			start, starting, ready := qaGate(t)
+			s := q.project(t, `  service:
+    cmds:
+      - 'echo prepare >> trace; curl --noproxy "*" -fsS `+prepare+`; test ! -f fail'
+      - task: initialize
+      - 'echo start >> trace; curl --noproxy "*" -fsS `+start+`; echo healthy; sleep 30'
+    ready: {log: healthy, interval: 30ms, timeout: 5s}
+  initialize: {cmds: ['echo initialize >> trace']}
+  backend: {deps: [service], cmds: ['touch backend']}
+  worker: {deps: [service], cmds: ['touch worker']}
+`)
+			dir := s.Root()
+			if action == "failure" {
+				qaFile(t, dir, "fail", "")
+			}
+			first := qaLaunch(t, s, "backend")
+			preparing()
+			second := qaLaunch(t, s, "worker")
+			q.waitForStartupJoin(t, second)
+			qaTrace(t, dir, "prepare")
+			if action == "cancel-waiter" {
+				if err := s.Stop(t.Context(), qaRow(t, s, "worker", "Waiting")); err != nil {
+					t.Fatal(err)
+				}
+				q.wait(t, second, false)
+				qaRow(t, s, "worker", "Stopped")
+			}
+			release()
+			if action == "failure" {
+				q.wait(t, first, false)
+				q.wait(t, second, false)
+				qaRow(t, s, "backend", "Blocked")
+				qaRow(t, s, "worker", "Blocked")
+				qaTrace(t, dir, "prepare")
+				if err := os.Remove(filepath.Join(dir, "fail")); err != nil {
+					t.Fatal(err)
+				}
+				first = qaLaunch(t, s, "backend")
+			}
+			starting()
+			for _, name := range []string{"backend", "worker"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+					t.Fatalf("%s ran before readiness: %v", name, err)
+				}
+			}
+			ready()
+			q.wait(t, first, true)
+			qaRow(t, s, "backend", "Completed")
+			if action == "ready" {
+				q.wait(t, second, true)
+				qaRow(t, s, "worker", "Completed")
+			}
+			if !qaRow(t, s, "service", "Ready").Live {
+				t.Fatal("shared service stopped")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "backend")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "worker")); action == "ready" && err != nil || action != "ready" && !os.IsNotExist(err) {
+				t.Fatalf("unexpected worker result after %s: %v", action, err)
+			}
+			if action == "failure" {
+				qaTrace(t, dir, "prepare", "prepare", "initialize", "start")
+			} else {
+				qaTrace(t, dir, "prepare", "initialize", "start")
 			}
 		})
 	}

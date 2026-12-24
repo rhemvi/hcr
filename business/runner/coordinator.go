@@ -61,6 +61,7 @@ type engine struct {
 	stepBytes int
 	sequence  atomic.Uint64
 	running   map[string]int
+	reused    map[string]core.Terminal
 }
 
 func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, error) {
@@ -365,7 +366,7 @@ func (e *engine) spawn(ctx context.Context, cmd task.Command, role string) (core
 	}
 	term, err := e.client.Run(ctx, params)
 	if rpc, ok := errors.AsType[*core.RPCError](err); ok && rpc.Kind == "name_taken" && role != probe {
-		if role == application && (!cmd.Final || ready) {
+		if role == application && ready {
 			current, getErr := e.client.Get(ctx, name)
 			if getErr != nil {
 				return core.Terminal{}, getErr
@@ -374,9 +375,7 @@ func (e *engine) spawn(ctx context.Context, cmd task.Command, role string) (core
 				current.State == "live" && current.Labels[readyLabel] == "1" {
 				return current, nil
 			}
-			if ready {
-				return core.Terminal{}, fmt.Errorf("terminal name for %s is already in use", cmd.Task)
-			}
+			return core.Terminal{}, fmt.Errorf("terminal name for %s is already in use", cmd.Task)
 		}
 		e.assignInstance(&params)
 		term, err = e.client.Run(ctx, params)

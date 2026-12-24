@@ -25,6 +25,11 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		e.running = make(map[string]int)
 	}
 	e.running[cmd.Task]++
+	var term core.Terminal
+	if cmd.Ready != nil {
+		term = e.reused[cmd.Task]
+		delete(e.reused, cmd.Task)
+	}
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
@@ -39,14 +44,15 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		}
 		return e.follow(ctx, t, cmd.Stdout)
 	}
-	term, err := e.spawn(ctx, cmd, application)
-	if err != nil {
-		e.update(cmd.Task, progress{State: "Failed", Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
-		return err
-	}
-	created := term.Labels[runLabel] == e.run
-	if !created && !cmd.Final {
-		return nil
+	var err error
+	created := term.Address == ""
+	if created {
+		term, err = e.spawn(ctx, cmd, application)
+		if err != nil {
+			e.update(cmd.Task, progress{State: "Failed", Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
+			return err
+		}
+		created = term.Labels[runLabel] == e.run
 	}
 	var steps []commandStep
 	if created {

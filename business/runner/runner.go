@@ -253,8 +253,12 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 		}
 	}
 	metadata := make(map[key]progress)
+	visible := func(k key, step progress) bool {
+		app := apps[k]
+		return step.Address != "" || app.State != "live" || app.Labels[readyLabel] != "1" || app.Labels[runLabel] == step.run
+	}
 	for k, step := range s.finished {
-		if _, ok := s.seen[step.run]; ok {
+		if _, ok := s.seen[step.run]; ok && visible(k, step) {
 			metadata[k] = step
 		} else {
 			delete(s.finished, k)
@@ -265,6 +269,9 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 		needed[t.Labels[runLabel]] = true
 	}
 	merge := func(dst map[key]progress, k key, step progress) {
+		if !visible(k, step) {
+			return
+		}
 		old, ok := dst[k]
 		if ok && !newer(runs[step.run], runs[old.run]) {
 			if old.Address != "" && old.Address == step.Address && len(old.Steps) == 0 {

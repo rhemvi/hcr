@@ -213,8 +213,8 @@ github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRI
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/puzpuzpuz/xsync/v4 v4.5.2 h1:VmAwXXAcQf7lm2JE1y8ErGxHAIiiMmrLkvogKaTpflc=
 github.com/puzpuzpuz/xsync/v4 v4.5.2/go.mod h1:VJDmTCJMBt8igNxnkQd86r+8KUeN1quSfNKu5bLYFQo=
-github.com/rhemvi/task/v3 v3.0.0-20261223213343-573a83755394 h1:eqW992yP6WqZsMi1tuR00gGGVvBqxDGraS0jn//u0ks=
-github.com/rhemvi/task/v3 v3.0.0-20261223213343-573a83755394/go.mod h1:FVMD6SFHeFrVNcFiS9xx/IbhXLCKaM5jazhEsf8DoIo=
+github.com/rhemvi/task/v3 v3.0.0-20261224083239-692b06ac6808 h1:fZi0Mqqek3yF2mpDCfXBAtwQCB9VQFk8DAHCySn8XqE=
+github.com/rhemvi/task/v3 v3.0.0-20261224083239-692b06ac6808/go.mod h1:FVMD6SFHeFrVNcFiS9xx/IbhXLCKaM5jazhEsf8DoIo=
 github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 h1:e3d0GqpC//2tTV8c43tVSNmUS/NaR0JUXyqigUuc6Co=
 github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06/go.mod h1:f2N4/YqLrDrVp5TT4AefKt4trMkR5vN6+yaqpJBUerQ=
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=

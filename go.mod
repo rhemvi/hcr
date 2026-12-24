@@ -134,4 +134,4 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/go-task/task/v3 => github.com/rhemvi/task/v3 v3.0.0-20261223213343-573a83755394
+replace github.com/go-task/task/v3 => github.com/rhemvi/task/v3 v3.0.0-20261224083239-692b06ac6808

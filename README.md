@@ -190,6 +190,8 @@ Choose one strategy:
 | `ready: {log: 'accepting connections'}` | Recent terminal output contains the text. |
 | `ready: {started: true}` | Core reports the process live, without an application-level check. |
 
+If separate runs request the same service in one project during startup, only one runs its preparation commands. The others wait for readiness. If startup fails, their dependents stay blocked. A later run can retry.
+
 The default interval is `1s` and the timeout is `30s`. Exiting before readiness fails even with exit code zero. A timeout blocks dependents and stops a newly launched service, but keeps its output. HCR checks a reused service again without killing it on timeout.
 
 Readiness is a startup check, not continuous monitoring. A later failure doesn’t stop dependents that have already started. If a command starts a service outside Core’s terminal, such as `docker compose up -d`, stopping the task won’t stop that service.
