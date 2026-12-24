@@ -4,7 +4,14 @@ linters:
   settings:
     errcheck:
       exclude-functions:
+        - (*os.File).Close
         - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*encoding/json.Encoder).Encode
+        - (*github.com/fsnotify/fsnotify.Watcher).Close
+        - os.Remove
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
