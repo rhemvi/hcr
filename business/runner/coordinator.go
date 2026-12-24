@@ -38,6 +38,7 @@ type snapshot struct {
 type commandStep struct {
 	Announcement string `json:"announcement,omitempty"`
 	Address      string `json:"address,omitempty"`
+	IgnoreError  bool   `json:"ignore_error,omitempty"`
 }
 
 type progress struct {
@@ -259,8 +260,9 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 			return false
 		}
 	}
-	newExecution := len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" && e.running[id] <= 1
-	if p.State == "Waiting" || p.State == "Up to date" || newExecution {
+	continuing := prior.State == "Running" || prior.State == "Waiting"
+	newExecution := !continuing && (p.State == "Waiting" || len(steps) != 0 && p.State != "" && e.running[id] <= 1)
+	if p.State == "Up to date" || newExecution {
 		for _, step := range prior.Steps {
 			e.stepBytes -= step.size()
 		}
@@ -270,14 +272,25 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 		p = prior
 	}
 	p.failure = prior.failure
-	if p.State == "Completed" && prior.failure != "" {
+	if (p.State == "Completed" || p.State == "Stopped") && prior.failure != "" {
 		p.State, p.Detail = "Failed", prior.failure
 	}
-	if p.Address == "" {
+	if p.Address == "" && p.State != "Waiting" {
 		p.Address = prior.Address
 	}
-	if len(steps) == 0 && (prior.State == "Timed out" || prior.State == "Ready" && p.State == "Completed" || prior.State == "Failed" && (p.State == "Failed" || p.State == "Completed")) {
-		return false
+	if len(steps) == 0 {
+		switch prior.State {
+		case "Timed out":
+			return false
+		case "Ready":
+			if p.State == "Completed" {
+				return false
+			}
+		case "Failed":
+			if p.State == "Failed" || p.State == "Completed" || p.State == "Stopped" {
+				return false
+			}
+		}
 	}
 	if prior.State == "Starting" && p.State == "Failed" {
 		p.Detail = "Exited before readiness"

@@ -29,13 +29,27 @@ func terminalDetail(t core.Terminal) string {
 	return ""
 }
 
-// Only Task's successful result for this run can override a nonzero command exit.
-func (p progress) ignoredFailure(t core.Terminal) bool {
-	return p.State == "Completed" && p.run == t.Labels[runLabel] && t.ExitCode != nil && *t.ExitCode != 0 && status(t) == "Failed"
+func (p progress) ignoredFailure(t core.Terminal, ignoreError bool) bool {
+	return (ignoreError || p.State == "Completed") && p.run == t.Labels[runLabel] && t.ExitCode != nil && *t.ExitCode != 0 && status(t) == "Failed"
 }
 
-func (p progress) commandResult(t core.Terminal) Step {
-	return Step{Address: t.Address, Status: status(t), Detail: terminalDetail(t), Ignored: p.ignoredFailure(t)}
+func (p progress) commandResult(t core.Terminal, ignoreError bool) Step {
+	return Step{Address: t.Address, Status: status(t), Detail: terminalDetail(t), Ignored: p.ignoredFailure(t, ignoreError)}
+}
+
+func matchesExecution(t core.Terminal, root, id, run string) bool {
+	return t.Labels[rootLabel] == root && t.Labels[commandLabel] == id && t.Labels[runLabel] == run
+}
+
+// A failfast cancellation may leave a newer terminal than the command that actually failed.
+func (p progress) failedCommand(k executionKey, terminals map[string]core.Terminal) (core.Terminal, bool) {
+	for _, cmd := range p.Steps {
+		t := terminals[cmd.Address]
+		if !cmd.IgnoreError && t.Labels[roleLabel] == application && matchesExecution(t, k.root, k.id, k.run) && status(t) == "Failed" {
+			return t, true
+		}
+	}
+	return core.Terminal{}, false
 }
 
 // Document addresses must match owned task terminals from the same list snapshot.
@@ -56,10 +70,10 @@ func (r *Row) setOutput(p progress, terminals map[string]core.Terminal) {
 			continue
 		case cmd.Address == "":
 			step.Problem = "Could not start command"
-		case !ok || t.Labels[rootLabel] != r.Root || t.Labels[commandLabel] != r.ID || t.Labels[runLabel] != r.run:
+		case !ok || !matchesExecution(t, r.Root, r.ID, r.run):
 			step.Problem = "Terminal output unavailable"
 		default:
-			step = p.commandResult(t)
+			step = p.commandResult(t, cmd.IgnoreError)
 			included = included || t.Address == r.Address
 		}
 		step.Announcement = cmd.Announcement
@@ -67,7 +81,7 @@ func (r *Row) setOutput(p progress, terminals map[string]core.Terminal) {
 	}
 	if !included && r.Address != "" {
 		t := terminals[r.Address]
-		steps = append(steps, p.commandResult(t))
+		steps = append(steps, p.commandResult(t, false))
 	}
 	if len(steps) != 0 {
 		r.output = &taskOutput{steps: steps}

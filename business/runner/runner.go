@@ -158,7 +158,7 @@ func (r *Row) apply(t core.Terminal, step progress) {
 		r.Address = ""
 		r.Status, r.Detail = step.State, step.Detail
 		r.Pending = step.State == "Waiting" || step.State == "Starting"
-	case step.ignoredFailure(t):
+	case step.ignoredFailure(t, false):
 		r.Status, r.Detail = step.State, step.Detail
 	case !r.Live && (step.State == "Stopped" || step.State == "Failed" && step.Address != t.Address):
 		r.Status, r.Detail = step.State, step.Detail
@@ -260,8 +260,14 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	}
 	fill := func(row *Row, k executionKey) {
 		row.run, row.coordinator = k.run, runs[k.run].Address
-		row.apply(apps[k], metadata[k])
-		row.setOutput(metadata[k], byAddress)
+		term, step := apps[k], metadata[k]
+		if step.State == "Failed" && term.State != "live" {
+			if failure, ok := step.failedCommand(k, byAddress); ok {
+				term, step.Address = failure, failure.Address
+			}
+		}
+		row.apply(term, step)
+		row.setOutput(step, byAddress)
 	}
 	rows := s.Commands()
 	for i := range rows {

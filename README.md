@@ -108,9 +108,11 @@ Starting and stopping turn the card yellow immediately. HCR ignores repeat reque
 
 `Enter` shows the selected run’s commands in execution order with their terminal addresses, output and results. Overlapping runs have separate cards while active. Once all runs finish, the dashboard shows the one that finished last. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
 
-When a command calls another task, the parent shows **Waiting** while the nested task runs. Earlier command logs remain available. Stop the waiting parent with `s` or `hcr kill TASK` to cancel the run, including the remaining commands. To choose between waiting runs of the same task, use `hcr kill ADDRESS` with the coordinator address shown on the card or in `hcr ls`. The address cancels that entire run, not just one dependency.
+When a command calls another task, each parent shows **Waiting** and names the task it is waiting for. For example, while `deploy` calls `build` and `build` calls `compile`, both `deploy` and `build` stay visible. Earlier command logs from the current run remain available.
 
-If `ignore_error: true` lets a task finish successfully, its card shows **Completed**. The command log keeps the nonzero exit code and marks the error as ignored, even when the command announcement is silent.
+Stop any waiting parent with `s` or `hcr kill TASK` to cancel the entire run, including the remaining commands. To choose between waiting runs of the same task, use `hcr kill ADDRESS` with the coordinator address shown on the card or in `hcr ls`.
+
+With `ignore_error: true`, the command log marks the nonzero exit as ignored, even for silent commands or when a later command fails. The card shows **Completed** if the task succeeds. If failfast stops parallel instances of the same task, the final card shows the failure that triggered cancellation. Each command keeps its own result in the logs.
 
 ## Clear finished history
 

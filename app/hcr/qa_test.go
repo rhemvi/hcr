@@ -187,9 +187,11 @@ func TestQAManaged(t *testing.T) {
 		t.Fatalf("missing private Core socket %s: %v", socket, err)
 	}
 	t.Run("parallel", q.parallel)
+	t.Run("failfast", q.failfast)
 	t.Run("overlapping-parents", q.overlappingParents)
 	t.Run("overlapping-output", q.overlappingOutput)
 	t.Run("nested", q.nested)
+	t.Run("nested-parents", q.nestedParents)
 	t.Run("ignored-errors", q.ignoredErrors)
 	t.Run("readiness", q.readiness)
 	t.Run("shared-startup", q.sharedStartup)
@@ -225,6 +227,13 @@ func (q qaCore) ignoredErrors(t *testing.T) {
       - echo continued >> trace
   failed: {cmds: ['exit 13']}
   blocked: {deps: [failed], cmds: ['echo unexpected >> trace']}
+  mixed:
+    cmds:
+      - cmd: exit 13
+        ignore_error: true
+        silent: true
+      - echo deploying
+      - exit 15
 `)
 	q.wait(t, qaLaunch(t, s, "deploy"), true)
 	qaRow(t, s, "deploy", "Completed")
@@ -233,6 +242,14 @@ func (q qaCore) ignoredErrors(t *testing.T) {
 	q.wait(t, qaLaunch(t, s, "blocked"), false)
 	qaRow(t, s, "blocked", "Blocked")
 	qaTrace(t, s.Root(), "deployed", "continued")
+	q.wait(t, qaLaunch(t, s, "mixed"), false)
+	mixed := qaRow(t, s, "mixed", "Failed")
+	results := s.Read(t.Context(), mixed, nil)
+	if len(results) != 3 || !results[0].Ignored || results[0].Detail != "Exit code 13" || results[0].Announcement != "" ||
+		results[1].Status != "Completed" || results[1].Ignored || results[2].Ignored || results[2].Detail != "Exit code 15" ||
+		mixed.Address != results[2].Address || mixed.Detail != "Exit code 15" {
+		t.Fatalf("ignored exit obscured subsequent failure: %+v, %+v", mixed, results)
+	}
 	for _, tc := range []struct {
 		task, result, detail string
 		ignored              bool
@@ -350,6 +367,60 @@ func (q qaCore) nested(t *testing.T) {
 	}
 }
 
+func (q qaCore) nestedParents(t *testing.T) {
+	for _, outcome := range []string{"Completed", "Failed", "Stopped"} {
+		t.Run(outcome, func(t *testing.T) {
+			url, entered, release := qaGate(t)
+			s := q.project(t, `  deploy: {cmds: [{task: build}, 'echo deployed >> trace']}
+  build: {cmds: [{task: compile}, 'echo built >> trace']}
+  compile:
+    cmds:
+      - 'echo compiling >> trace; if test -f gate; then curl --noproxy "*" -fsS `+url+`; fi; test ! -f fail'
+  other: {cmds: ['echo independent']}
+`)
+			dir := s.Root()
+			if outcome == "Stopped" {
+				q.wait(t, qaLaunch(t, s, "deploy"), true)
+				qaRow(t, s, "build", "Completed")
+				if err := os.Remove(filepath.Join(dir, "trace")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			qaFile(t, dir, "gate", "")
+			if outcome == "Failed" {
+				qaFile(t, dir, "fail", "")
+			}
+			run := qaLaunch(t, s, "deploy", "other")
+			entered()
+			for parent, child := range map[string]string{"deploy": "build", "build": "compile"} {
+				row := qaRow(t, s, parent, "Waiting")
+				if !row.Pending || row.Live || row.ControlAddress() != run || row.HasOutput() || row.Detail != "Waiting for "+child {
+					t.Fatalf("incorrect nested parent: %+v", row)
+				}
+			}
+			qaRow(t, s, "compile", "Running")
+			if list := q.cli(t, s, "ls"); strings.Count(list, "Waiting") != 2 || !strings.Contains(list, `"build"`) || !strings.Contains(list, `"deploy"`) {
+				t.Fatalf("missing waiting parents:\n%s", list)
+			}
+			if outcome == "Stopped" {
+				q.cli(t, s, "kill", "build")
+			} else {
+				release()
+			}
+			q.wait(t, run, outcome == "Completed")
+			for _, name := range []string{"deploy", "build", "compile"} {
+				qaRow(t, s, name, outcome)
+			}
+			if outcome == "Completed" {
+				qaTrace(t, dir, "compiling", "built", "deployed")
+				qaRow(t, s, "other", "Completed")
+			} else {
+				qaTrace(t, dir, "compiling")
+			}
+		})
+	}
+}
+
 func (q qaCore) overlappingParents(t *testing.T) {
 	for _, second := range []string{"running", "waiting"} {
 		t.Run(second, func(t *testing.T) {
@@ -461,6 +532,45 @@ func (q qaCore) overlappingOutput(t *testing.T) {
 			!strings.Contains(steps[1].Text, "END-A") || !steps[1].Ignored || steps[1].Detail != "Exit code 19" {
 			t.Fatalf("lost last finisher's ignored exit or history: %+v, %+v", row, steps)
 		}
+	}
+}
+
+func (q qaCore) failfast(t *testing.T) {
+	fail, failing, release := qaGate(t)
+	hold, running, _ := qaGate(t)
+	s := q.project(t, `  job:
+    cmds: ['curl --noproxy "*" -fsS {{.GATE}}; exit 23']
+  pair:
+    deps:
+      - task: job
+        vars: {GATE: `+fail+`}
+      - task: job
+        vars: {GATE: `+hold+`}
+    cmds: ['touch unexpected']
+`)
+	q.cli(t, s, "pair", "-F", "--detach")
+	failing()
+	running()
+	run := qaRow(t, s, "pair", "Waiting").ControlAddress()
+	release()
+	q.wait(t, run, false)
+	qaRow(t, s, "pair", "Blocked")
+	job := qaRow(t, s, "job", "Failed")
+	steps := s.Read(t.Context(), job, nil)
+	var failed, stopped bool
+	for _, step := range steps {
+		switch step.Status {
+		case "Failed":
+			failed = step.Address == job.Address && step.Detail == "Exit code 23" && !step.Ignored && strings.Contains(step.Announcement, fail)
+		case "Stopped":
+			stopped = step.Address != job.Address && !step.Ignored && strings.Contains(step.Announcement, hold)
+		}
+	}
+	if len(steps) != 2 || !failed || !stopped || job.Detail != "Exit code 23" || !strings.Contains(outputSummary(job), "Task failed") {
+		t.Fatalf("sibling cancellation obscured the failing command: %+v, %+v", job, steps)
+	}
+	if _, err := os.Stat(filepath.Join(s.Root(), "unexpected")); !os.IsNotExist(err) {
+		t.Fatalf("blocked parent executed: %v", err)
 	}
 }
 

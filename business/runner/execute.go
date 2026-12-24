@@ -38,7 +38,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 	}()
 	if cmd.Deferred {
 		t, err := e.spawn(ctx, cmd, deferred)
-		e.update(cmd.Task, progress{}, commandStep{Announcement: cmd.Announcement, Address: t.Address})
+		e.update(cmd.Task, progress{}, commandStep{Announcement: cmd.Announcement, Address: t.Address, IgnoreError: cmd.IgnoreError})
 		if err != nil {
 			return err
 		}
@@ -56,7 +56,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 	}
 	var steps []commandStep
 	if created {
-		steps = []commandStep{{Announcement: cmd.Announcement, Address: term.Address}}
+		steps = []commandStep{{Announcement: cmd.Announcement, Address: term.Address, IgnoreError: cmd.IgnoreError}}
 	}
 	if cmd.Ready != nil {
 		e.update(cmd.Task, progress{State: "Starting", Address: term.Address, Detail: "Checking readiness"}, steps...)
