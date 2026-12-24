@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-task/task/v3/taskfile/ast"
+	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/foundation/core"
 )
 
@@ -26,6 +27,25 @@ func TestHTTPReadiness(t *testing.T) {
 		got, err := httpReady(t.Context(), &ast.Ready{HTTP: srv.URL + tc.path, Status: tc.status})
 		if err != nil || got != tc.want {
 			t.Errorf("%+v: %v %v", tc, got, err)
+		}
+	}
+}
+
+func TestParallelCommandOwnership(t *testing.T) {
+	const root, id = "/work/app", "build"
+	e := engine{Service: &Service{project: project.Project{Root: root}}, run: "hcr-run-test"}
+	seen := map[string]bool{terminalName(root, id): true}
+	for _, role := range []string{application, application, deferred} {
+		params := core.RunParams{Labels: labels(root, id, role, e.run)}
+		e.assignInstance(&params)
+		term := core.Terminal{Address: "t5", Name: params.Name, Labels: params.Labels}
+		if seen[term.Name] || !owned(term) {
+			t.Fatalf("concurrent command not independently manageable: %+v", term)
+		}
+		seen[term.Name] = true
+		term.Labels[runLabel] = "hcr-run-other"
+		if owned(term) {
+			t.Fatal("parallel terminal accepted under another run")
 		}
 	}
 }

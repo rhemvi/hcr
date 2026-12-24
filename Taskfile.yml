@@ -21,6 +21,16 @@ tasks:
       - go test -run '^Test(Engine|Ready|RunShell|DryListingAndRunDoNotExecuteShell)' github.com/go-task/task/v3
       - go test github.com/go-task/task/v3/cli github.com/go-task/task/v3/taskfile/ast
 
+  go:qa:
+    desc: Run execution and visibility regressions against an isolated Herdr Core
+    preconditions:
+      - sh: command -v hc && command -v curl
+        msg: Install Herdr Core (hc) and curl to run live QA.
+    env:
+      HCR_LIVE_QA: '1'
+    cmds:
+      - go test -count=1 -run '^TestQA' ./app/hcr
+
   go:lint:
     desc: Lint the Go packages
     cmds:

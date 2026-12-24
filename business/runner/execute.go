@@ -20,6 +20,17 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 	if err := e.ctx.Err(); err != nil {
 		return context.Cause(e.ctx)
 	}
+	e.mu.Lock()
+	if e.running == nil {
+		e.running = make(map[string]int)
+	}
+	e.running[cmd.Task]++
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.running[cmd.Task]--
+		e.mu.Unlock()
+	}()
 	if cmd.Deferred {
 		t, err := e.spawn(ctx, cmd, deferred)
 		e.update(cmd.Task, progress{}, commandStep{Announcement: cmd.Announcement, Address: t.Address})
@@ -29,12 +40,6 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		return e.follow(ctx, t, cmd.Stdout)
 	}
 	term, err := e.spawn(ctx, cmd, application)
-	if rpc, ok := errors.AsType[*core.RPCError](err); ok && rpc.Kind == "name_taken" {
-		term, err = e.client.Get(ctx, terminalName(e.Root(), cmd.Task))
-		if err == nil && (!owned(term) || term.Labels[rootLabel] != e.Root() || term.Labels[commandLabel] != cmd.Task || term.State != "live") {
-			return fmt.Errorf("terminal name for %s is already in use", cmd.Task)
-		}
-	}
 	if err != nil {
 		e.update(cmd.Task, progress{State: "Failed", Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
 		return err

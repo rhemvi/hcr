@@ -90,7 +90,7 @@ func (m *dashboard) filter(switched bool) {
 		} else if row.Pending {
 			group.pending++
 		}
-		if row.Root == previous.Root && row.ID == previous.ID {
+		if keyOf(row) == keyOf(previous) {
 			found = true
 			m.selected = i
 			if !row.SameRun(previous) {

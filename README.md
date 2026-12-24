@@ -108,6 +108,10 @@ Starting and stopping turn the card yellow immediately. HCR ignores repeat reque
 
 `Enter` shows the latest managed run of the selected task. Commands appear in execution order with their terminal addresses, output and results. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
 
+When a command calls another task, the parent shows **Waiting** while the nested task runs. Earlier command logs remain available. Stop the waiting parent with `s` or `hcr kill TASK` to cancel the run, including the remaining commands.
+
+If `ignore_error: true` lets a task finish successfully, its card shows **Completed**. The command log keeps the nonzero exit code and marks the error as ignored, even when the command announcement is silent.
+
 ## Clear finished history
 
 ```sh
@@ -194,6 +198,8 @@ Readiness is a startup check, not continuous monitoring. A later failure doesn�
 
 A coordinator loads the Taskfile once per run. It records progress and command references in a versioned Core document. Core owns the terminals and their output. Editing the Taskfile affects new runs, not a workflow already in progress.
 
+Parallel calls to the same job run in separate terminals, even when they have the same task name. Task's `run: always` (the default), `when_changed` and `once` decide which calls execute. Use the terminal addresses in `hcr ls` to attach to or stop individual calls. Services with `ready` still reuse an existing live instance.
+
 HCR reads each terminal’s screen and up to 100 lines of history. It keeps references to up to 64 recent commands per task, subject to Core’s document size and retention limits. Older runs without command metadata show the last terminal’s output. Task’s `silent` and secret masking apply to announcements, not to what a program prints.
 
 HCR connects directly to Core’s private Unix socket. `HC_SOCKET` overrides the socket setting in Core’s `config.toml`. Otherwise HCR uses the session selected by `HC_SESSION` (default `default`).
@@ -227,6 +233,8 @@ After the tests pass, [GoReleaser](https://github.com/goreleaser/goreleaser) pub
 HCR keeps the upstream `github.com/go-task/task/v3` import path. The `replace` directive in `go.mod` pins a commit from [HCR’s Task fork](https://github.com/rhemvi/task/tree/hcr), which provides the shared CLI, execution hooks and `ready` support. A normal build downloads the pinned version automatically.
 
 Run `task go:test` or the `go test` commands in [Taskfile.yml](Taskfile.yml) to test HCR and the fork integration. To build the standalone Task CLI, run `go build -o .bin/task-cli github.com/go-task/task/v3/cmd/task`.
+
+Run `task go:qa` or `HCR_LIVE_QA=1 go test -count=1 -run '^TestQA' ./app/hcr` with `hc` and `curl` on your `PATH` to check job execution, parallel task visibility, caching and service readiness. The tests build HCR in a temporary directory, start a private Core session and stop it afterward.
 
 To work on both repositories, run these commands once from the HCR root:
 

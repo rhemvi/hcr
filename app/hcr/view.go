@@ -349,7 +349,7 @@ func (m *dashboard) formatOutput() {
 	width := max(1, m.width)
 	for _, step := range m.steps {
 		title := strings.ReplaceAll(clean(step.Announcement), "\t", "    ")
-		if title != "" {
+		if title != "" || step.Ignored {
 			state := singleLine(step.Address)
 			switch step.Status {
 			case "Completed":
@@ -357,7 +357,11 @@ func (m *dashboard) formatOutput() {
 			case "Running":
 				state += good.Render("  ●")
 			case "Failed":
-				state += failed.Render("  ✗ " + singleLine(step.Detail))
+				detail := singleLine(step.Detail)
+				if step.Ignored {
+					detail += " · error ignored"
+				}
+				state += failed.Render("  ✗ " + detail)
 			case "Stopped":
 				state += muted.Render("  ✗ " + singleLine(step.Detail))
 			}
@@ -365,7 +369,9 @@ func (m *dashboard) formatOutput() {
 			for i, part := range parts {
 				line := good.Render(part)
 				if i == 0 && state != "" {
-					if ansi.StringWidth(part)+ansi.StringWidth(state)+2 <= width {
+					if title == "" {
+						line = state
+					} else if ansi.StringWidth(part)+ansi.StringWidth(state)+2 <= width {
 						line = pair(line, state, width)
 					} else {
 						m.logs = append(m.logs, line)

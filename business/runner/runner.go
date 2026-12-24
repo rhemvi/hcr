@@ -17,18 +17,20 @@ import (
 )
 
 const (
-	managedLabel = "hcr.managed"
-	rootLabel    = "hcr.root"
-	projectLabel = "hcr.project"
-	commandLabel = "hcr.command"
-	targetLabel  = "hcr.target"
-	historyLabel = "hcr.history"
-	roleLabel    = "hcr.role"
-	runLabel     = "hcr.run"
-	coordinator  = "coordinator"
-	application  = "task"
-	probe        = "probe"
-	deferred     = "deferred"
+	managedLabel  = "hcr.managed"
+	rootLabel     = "hcr.root"
+	projectLabel  = "hcr.project"
+	commandLabel  = "hcr.command"
+	targetLabel   = "hcr.target"
+	historyLabel  = "hcr.history"
+	roleLabel     = "hcr.role"
+	runLabel      = "hcr.run"
+	instanceLabel = "hcr.instance"
+	readyLabel    = "hcr.ready"
+	coordinator   = "coordinator"
+	application   = "task"
+	probe         = "probe"
+	deferred      = "deferred"
 )
 
 type Service struct {
@@ -43,6 +45,7 @@ type Service struct {
 
 type Row struct {
 	Root, ID, Description, Address, Status, Detail string
+	Instance                                       string
 	Live, Local, Pending                           bool
 	run                                            string
 	output                                         *taskOutput
@@ -82,6 +85,11 @@ func owned(t core.Terminal) bool {
 	root, id, run := l[rootLabel], l[commandLabel], l[runLabel]
 	if t.Address == "" || strings.Contains(t.Address, "/") || l[managedLabel] != "1" || !filepath.IsAbs(root) || filepath.Clean(root) != root || l[projectLabel] != projectID(root) || id == "" {
 		return false
+	}
+	if instance := l[instanceLabel]; instance != "" {
+		role := l[roleLabel]
+		return (role == application || role == deferred) && strings.HasPrefix(run, "hcr-run-") &&
+			t.Name == auxiliaryName(root, run, role, id+"\x00"+instance)
 	}
 	switch l[roleLabel] {
 	case coordinator:
@@ -138,6 +146,7 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	apps := make(map[key]core.Terminal)
 	runs := make(map[string]core.Terminal)
 	byAddress := make(map[string]core.Terminal)
+	var siblings []core.Terminal
 	for _, t := range records {
 		root := t.Labels[rootLabel]
 		switch t.Labels[roleLabel] {
@@ -150,7 +159,13 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 		default:
 			byAddress[t.Address] = t
 			k := key{root, t.Labels[commandLabel]}
-			if (root == s.Root() || t.State == "live") && preferred(t, apps[k]) {
+			current := apps[k]
+			if t.State == "live" && current.State == "live" {
+				if newer(current, t) {
+					apps[k], t = t, current
+				}
+				siblings = append(siblings, t)
+			} else if (root == s.Root() || t.State == "live") && preferred(t, current) {
 				apps[k] = t
 			}
 		}
@@ -169,6 +184,12 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 			row.run = step.run
 			row.Status, row.Detail = step.State, step.Detail
 			row.Pending = step.State == "Waiting" || step.State == "Starting"
+		} else if step.ignoredFailure(t) {
+			row.Status, row.Detail = step.State, step.Detail
+		} else if !row.Live && step.run == row.run && step.State == "Stopped" {
+			row.Status, row.Detail = step.State, step.Detail
+		} else if !row.Live && step.run == row.run && step.State == "Failed" && step.Address != t.Address {
+			row.Status, row.Detail = step.State, step.Detail
 		} else if t.Address != "" && t.Address == step.Address {
 			switch {
 			case row.Live && (step.State == "Ready" || step.State == "Starting"):
@@ -208,7 +229,17 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 			rows = append(rows, row)
 		}
 	}
-	slices.SortFunc(rows[count:], func(a, b Row) int { return cmp.Or(strings.Compare(a.Root, b.Root), strings.Compare(a.ID, b.ID)) })
+	for _, t := range siblings {
+		row := Row{
+			Root: t.Labels[rootLabel], ID: t.Labels[commandLabel], run: t.Labels[runLabel],
+			Live: true, Status: "Running", Address: t.Address, Instance: t.Address,
+		}
+		row.setOutput(progress{}, byAddress)
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows[count:], func(a, b Row) int {
+		return cmp.Or(strings.Compare(a.Root, b.Root), strings.Compare(a.ID, b.ID), strings.Compare(a.Instance, b.Instance))
+	})
 	return rows, nil
 }
 
@@ -257,14 +288,21 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			return nil, err
 		}
 		target := key{root, t.Labels[targetLabel]}
-		if target.id != "" && t.State != "live" && doc.Tasks[target.id].State == "" && apps[target].Labels[runLabel] != run {
-			step := progress{run: run, State: status(t), Detail: terminalDetail(t)}
-			merge(s.finished, target, step)
-			merge(metadata, target, step)
+		if target.id != "" && doc.Tasks[target.id].State == "" && apps[target].Labels[runLabel] != run {
+			if t.State != "live" {
+				step := progress{run: run, State: status(t), Detail: terminalDetail(t)}
+				merge(s.finished, target, step)
+				merge(metadata, target, step)
+			} else if !doc.Done {
+				merge(metadata, target, progress{run: run, State: "Waiting"})
+			}
 		}
 		for id, step := range doc.Tasks {
 			k := key{root, id}
 			step.run = run
+			if !doc.Done && step.State == "Running" && apps[k].State != "live" {
+				step.State, step.Address = "Waiting", ""
+			}
 			if !doc.Done && t.State != "live" && (step.State == "Waiting" || step.State == "Starting") {
 				step.State, step.Detail = "Failed", "Orchestrator interrupted"
 			}

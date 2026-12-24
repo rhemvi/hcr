@@ -1,0 +1,454 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rhemvi/hcr/business/project"
+	"github.com/rhemvi/hcr/business/runner"
+	"github.com/rhemvi/hcr/foundation/core"
+)
+
+func qaFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func qaTrace(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	trace, err := os.ReadFile(filepath.Join(dir, "trace"))
+	if err != nil || !slices.Equal(strings.Fields(string(trace)), want) {
+		t.Fatalf("execution order %q, want %v: %v", trace, want, err)
+	}
+}
+
+func TestQAChecksumGraph(t *testing.T) {
+	dir := t.TempDir()
+	qaFile(t, dir, "Taskfile.yml", `version: '3'
+tasks:
+  build:
+    sources: [input]
+    generates: [output]
+    cmds: ['echo build >> trace', 'cp input output', 'test ! -f fail']
+  package:
+    deps: [build]
+    sources: [output]
+    generates: [archive]
+    cmds: ['echo package >> trace', 'cp output archive']
+`)
+	run := func(wantSuccess bool, flags ...string) {
+		t.Helper()
+		err := runCLI(t.Context(), append([]string{"-d", dir, "package"}, flags...), coreClient, "")
+		if (err == nil) != wantSuccess {
+			t.Fatalf("package %v: expected success=%v, got %v", flags, wantSuccess, err)
+		}
+	}
+	qaFile(t, dir, "input", "v1")
+	run(true, "--dry")
+	run(true)
+	run(true)
+	qaTrace(t, dir, "build", "package")
+	if err := os.Remove(filepath.Join(dir, "archive")); err != nil {
+		t.Fatal(err)
+	}
+	run(true)
+	qaTrace(t, dir, "build", "package", "package")
+	qaFile(t, dir, "input", "v2")
+	qaFile(t, dir, "fail", "")
+	run(false)
+	qaTrace(t, dir, "build", "package", "package", "build")
+	if err := os.Remove(filepath.Join(dir, "fail")); err != nil {
+		t.Fatal(err)
+	}
+	run(true)
+	run(true, "--force")
+	qaTrace(t, dir, "build", "package", "package", "build", "build", "package", "build", "package")
+	if data, err := os.ReadFile(filepath.Join(dir, "archive")); err != nil || string(data) != "v2" {
+		t.Fatalf("packaged stale data: %q, %v", data, err)
+	}
+}
+
+type qaCore struct {
+	client core.Client
+	binary string
+	env    []string
+}
+
+func (q qaCore) hc(t *testing.T, args ...string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "hc", args...)
+	cmd.Env = q.env
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("hc %v: %v: %s", args, err, out)
+	}
+	return out
+}
+
+func (q qaCore) project(t *testing.T, tasks string) *runner.Service {
+	t.Helper()
+	dir := t.TempDir()
+	qaFile(t, dir, "Taskfile.yml", "version: '3'\ntasks:\n"+tasks)
+	o, err := parse([]string{"-d", dir}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Current(o.inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Discover(); err != nil {
+		t.Fatal(err)
+	}
+	s := runner.New(p, q.client, q.binary)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.Down(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func qaLaunch(t *testing.T, s *runner.Service, task string) string {
+	t.Helper()
+	term, err := s.Launch(t.Context(), []string{task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return term.Address
+}
+
+func (q qaCore) wait(t *testing.T, address string, success bool) {
+	t.Helper()
+	out := q.hc(t, "wait", address, "--timeout", "10", "--json")
+	var result struct {
+		Ended bool `json:"ended"`
+		Code  *int `json:"exit_code"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil || !result.Ended || result.Code == nil || (*result.Code == 0) != success {
+		log, _ := q.client.Read(t.Context(), address)
+		t.Fatalf("expected success=%v, got %s: %s", success, out, log)
+	}
+}
+
+func qaRow(t *testing.T, s *runner.Service, task, status string) runner.Row {
+	t.Helper()
+	row, err := s.Find(t.Context(), task)
+	if err != nil || row.Status != status {
+		t.Fatalf("%s: expected %s, got %+v: %v", task, status, row, err)
+	}
+	return row
+}
+
+func TestQAManaged(t *testing.T) {
+	if os.Getenv("HCR_LIVE_QA") != "1" {
+		t.Skip("run task go:qa for isolated Herdr Core tests")
+	}
+	home := t.TempDir()
+	socket := filepath.Join(home, "qa.sock")
+	q := qaCore{
+		client: core.Client{Socket: socket}, binary: filepath.Join(home, "hcr"),
+		env: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HC_SOCKET=" + socket, "HC_SESSION=" + filepath.Base(home), "XDG_RUNTIME_DIR=" + home, "SHELL=/bin/sh"},
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", q.binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build HCR: %v: %s", err, out)
+	}
+	q.hc(t, "server", "start")
+	t.Cleanup(func() { q.hc(t, "server", "stop") })
+	if info, err := os.Stat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("missing private Core socket %s: %v", socket, err)
+	}
+	t.Run("parallel", q.parallel)
+	t.Run("nested", q.nested)
+	t.Run("ignored-errors", q.ignoredErrors)
+	t.Run("readiness", q.readiness)
+	t.Run("timeout", func(t *testing.T) {
+		s := q.project(t, `  service:
+    cmds: ['echo started >> trace; sleep 30']
+    ready: {log: 'never ready', interval: 30ms, timeout: 1s}
+  client: {deps: [service], cmds: ['echo unexpected >> trace']}
+`)
+		q.wait(t, qaLaunch(t, s, "client"), false)
+		qaRow(t, s, "client", "Blocked")
+		if qaRow(t, s, "service", "Timed out").Live {
+			t.Fatal("timed-out service still running")
+		}
+		qaTrace(t, s.Root(), "started")
+	})
+}
+
+func (q qaCore) ignoredErrors(t *testing.T) {
+	s := q.project(t, `  cleanup:
+    cmds:
+      - cmd: exit 13
+        ignore_error: true
+  deploy: {deps: [cleanup], cmds: ['echo deployed >> trace']}
+  silent:
+    silent: true
+    ignore_error: true
+    cmds: ['exit 14']
+  continued:
+    cmds:
+      - cmd: exit 15
+        ignore_error: true
+      - echo continued >> trace
+  failed: {cmds: ['exit 13']}
+  blocked: {deps: [failed], cmds: ['echo unexpected >> trace']}
+`)
+	q.wait(t, qaLaunch(t, s, "deploy"), true)
+	qaRow(t, s, "deploy", "Completed")
+	q.wait(t, qaLaunch(t, s, "silent"), true)
+	q.wait(t, qaLaunch(t, s, "continued"), true)
+	q.wait(t, qaLaunch(t, s, "blocked"), false)
+	qaRow(t, s, "blocked", "Blocked")
+	qaTrace(t, s.Root(), "deployed", "continued")
+	for _, tc := range []struct {
+		task, result, detail string
+		ignored              bool
+	}{
+		{"cleanup", "Completed", "Exit code 13", true},
+		{"silent", "Completed", "Exit code 14", true},
+		{"continued", "Completed", "Exit code 15", true},
+		{"failed", "Failed", "Exit code 13", false},
+	} {
+		row := qaRow(t, s, tc.task, tc.result)
+		steps := s.Read(t.Context(), row, nil)
+		if len(steps) == 0 || steps[0].Status != "Failed" || steps[0].Detail != tc.detail || steps[0].Ignored != tc.ignored {
+			t.Fatalf("%s lost its command result: %+v", tc.task, steps)
+		}
+		if strings.Contains(outputSummary(row), tc.detail) == tc.ignored {
+			t.Fatalf("%s incorrect task summary: %s", tc.task, outputSummary(row))
+		}
+	}
+}
+
+func qaGate(t *testing.T) (string, func(), func()) {
+	t.Helper()
+	started := make(chan struct{}, 2)
+	ctx, unblock := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-ctx.Done():
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		unblock()
+		server.Close()
+	})
+	wait := func() {
+		t.Helper()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected command did not reach the gate")
+		}
+	}
+	return server.URL, wait, unblock
+}
+
+func (q qaCore) nested(t *testing.T) {
+	for _, tc := range []struct {
+		action, result string
+	}{
+		{"finish", "Completed"},
+		{"fail", "Failed"},
+		{"kill", "Stopped"},
+		{"down", "Stopped"},
+		{"child-first", "Stopped"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			url, wait, unblock := qaGate(t)
+			before := "      - echo preparing; echo before >> trace\n"
+			if tc.action == "child-first" {
+				before = ""
+			}
+			s := q.project(t, `  deploy:
+    aliases: [ship]
+    cmds:
+`+before+`      - task: build
+      - echo after >> trace
+  build:
+    cmds: ['echo child >> trace; curl --noproxy "*" -fsS `+url+`; test ! -f fail']
+`)
+			if tc.action == "fail" {
+				qaFile(t, s.Root(), "fail", "")
+			}
+			run := qaLaunch(t, s, "ship")
+			wait()
+			parent := qaRow(t, s, "deploy", "Waiting")
+			if !parent.Pending || parent.Live || parent.Address != "" || parent.CanCleanHistory() {
+				t.Fatalf("parent presented as an idle task or live shell: %+v", parent)
+			}
+			if before != "" {
+				steps := s.Read(t.Context(), parent, nil)
+				if len(steps) != 1 || !strings.Contains(steps[0].Text, "preparing") {
+					t.Fatalf("missing first command output while waiting: %+v", steps)
+				}
+			}
+			cli := func(args ...string) string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), q.binary, args...)
+				cmd.Dir, cmd.Env = s.Root(), q.env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("hcr %v: %v: %s", args, err, out)
+				}
+				return string(out)
+			}
+			if list := cli("ls"); !strings.Contains(list, `"deploy"`) || !strings.Contains(list, "Waiting") || !strings.Contains(list, `"build"`) || !strings.Contains(list, "Running") {
+				t.Fatalf("missing waiting parent or running child:\n%s", list)
+			}
+			switch tc.action {
+			case "kill", "child-first":
+				cli("kill", "deploy")
+			case "down":
+				cli("down")
+			default:
+				unblock()
+			}
+			q.wait(t, run, tc.result == "Completed")
+			parent = qaRow(t, s, "deploy", tc.result)
+			if parent.Pending || parent.Live || strings.Contains(outputSummary(parent), "completed successfully") != (tc.result == "Completed") {
+				t.Fatalf("incorrect final parent result: %+v", parent)
+			}
+			qaRow(t, s, "build", tc.result)
+			switch tc.action {
+			case "finish":
+				qaTrace(t, s.Root(), "before", "child", "after")
+			case "child-first":
+				qaTrace(t, s.Root(), "child")
+			default:
+				qaTrace(t, s.Root(), "before", "child")
+			}
+		})
+	}
+}
+
+func (q qaCore) parallel(t *testing.T) {
+	for _, tc := range []struct {
+		policy, second string
+		calls          int
+	}{{"", "b", 2}, {"always", "a", 2}, {"when_changed", "b", 2}, {"when_changed", "a", 1}, {"once", "b", 1}} {
+		t.Run(tc.policy+"-a"+tc.second, func(t *testing.T) {
+			url, wait, unblock := qaGate(t)
+			policy := ""
+			if tc.policy != "" {
+				policy = "    run: " + tc.policy + "\n"
+			}
+			s := q.project(t, `  build:
+`+policy+`    cmds: ['curl --noproxy "*" -fsS `+url+`; printf %s {{.TARGET}} >> trace']
+  parent:
+    deps:
+      - task: build
+        vars: {TARGET: a}
+      - task: build
+        vars: {TARGET: `+tc.second+`}
+    cmds: ['echo parent >> trace']
+`)
+			run := qaLaunch(t, s, "parent")
+			for range tc.calls {
+				wait()
+			}
+			rows, err := s.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			live := map[string]bool{}
+			for _, row := range rows {
+				if row.ID == "build" && row.Live && row.Address != "" {
+					live[row.Address] = true
+				}
+			}
+			if len(live) != tc.calls || !qaRow(t, s, "parent", "Waiting").Pending {
+				t.Fatalf("missing live commands or pending parent: %+v", rows)
+			}
+			unblock()
+			q.wait(t, run, true)
+			build := qaRow(t, s, "build", "Completed")
+			steps := s.Read(t.Context(), build, nil)
+			if len(steps) != tc.calls {
+				t.Fatalf("lost parallel output: %+v", steps)
+			}
+			for _, step := range steps {
+				if !live[step.Address] || step.Status != "Completed" {
+					t.Fatalf("incorrect command result: %+v", step)
+				}
+				delete(live, step.Address)
+			}
+			data, err := os.ReadFile(filepath.Join(s.Root(), "trace"))
+			targets, finished := strings.CutSuffix(string(data), "parent\n")
+			if err != nil || !finished || len(targets) != tc.calls {
+				t.Fatalf("expected %d builds before parent: %q, %v", tc.calls, data, err)
+			}
+			if tc.calls == 2 && targets != "a"+tc.second && targets != tc.second+"a" || tc.calls == 1 && targets != "a" && targets != tc.second {
+				t.Fatalf("wrong build targets: %s", targets)
+			}
+		})
+	}
+}
+
+func (q qaCore) readiness(t *testing.T) {
+	s := q.project(t, `  build:
+    sources: [input]
+    generates: [output]
+    cmds: ['cp input output; echo build >> trace']
+  service:
+    deps: [build]
+    generates: [initialized]
+    cmds: ['echo prepare >> trace', 'echo start >> trace; touch initialized; sleep 30']
+    ready: {cmd: 'test -f initialized && test -f healthy', interval: 50ms, timeout: 2s}
+  client: {deps: [service], cmds: ['echo client >> trace']}
+`)
+	dir := s.Root()
+	qaFile(t, dir, "input", "v1")
+	qaFile(t, dir, "healthy", "")
+	q.wait(t, qaLaunch(t, s, "client"), true)
+	first := qaRow(t, s, "service", "Ready")
+	qaRow(t, s, "build", "Completed")
+	q.wait(t, qaLaunch(t, s, "client"), true)
+	if row := qaRow(t, s, "service", "Ready"); !row.Live || row.Address != first.Address {
+		t.Fatal("live service was not reused")
+	}
+	if row := qaRow(t, s, "build", "Up to date"); row.HasOutput() {
+		t.Fatal("cached build still displays old output")
+	}
+	if err := os.Remove(filepath.Join(dir, "healthy")); err != nil {
+		t.Fatal(err)
+	}
+	q.wait(t, qaLaunch(t, s, "client"), false)
+	qaRow(t, s, "client", "Blocked")
+	if row := qaRow(t, s, "service", "Running"); !row.Live || row.Address != first.Address {
+		t.Fatal("failed recheck killed the reused service")
+	}
+	if err := s.Down(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	qaFile(t, dir, "healthy", "")
+	q.wait(t, qaLaunch(t, s, "client"), true)
+	if row := qaRow(t, s, "service", "Ready"); !row.Live || row.Address == first.Address {
+		t.Fatal("stopped service not restarted")
+	}
+	qaTrace(t, dir, "build", "prepare", "start", "client", "client", "prepare", "start", "client")
+}

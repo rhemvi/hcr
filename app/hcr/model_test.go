@@ -98,6 +98,23 @@ func setup(s *tasks) *dashboard {
 	return m
 }
 
+func TestParallelTaskSelection(t *testing.T) {
+	first := runner.Row{Root: root, ID: "build", Local: true, Address: "t2", Status: "Running", Live: true}
+	second := runner.Row{Root: root, ID: "build", Instance: "t3", Address: "t3", Status: "Running", Live: true}
+	s := &tasks{rows: []runner.Row{first, second}}
+	m := setup(s)
+	m.setRows(s.rows)
+	if m.rows[m.selected].Address != "t2" {
+		t.Fatal("refresh moved selection to a parallel command")
+	}
+	m.key("l")
+	m.setRows(s.rows)
+	m.Update(m.key("s")())
+	if !slices.Equal(s.requests, []request{{"stop", second}}) {
+		t.Fatalf("stopped the wrong parallel command: %v", s.requests)
+	}
+}
+
 func TestCardNavigationAndOwnedStop(t *testing.T) {
 	s := &tasks{commands: []runner.Row{web}, rows: []runner.Row{web, api, elsewhere}}
 	m := newDashboard(s, "socket")
@@ -582,6 +599,21 @@ func TestUpToDateLogWithoutTerminal(t *testing.T) {
 		}
 		view := ansi.Strip(m.View().Content)
 		if strings.Contains(view, "No commands") || strings.Contains(view, "Completed") || !strings.Contains(view, "Up to date") || strings.Count(view, message) != strings.Count(detail, message) {
+			t.Fatal(view)
+		}
+	}
+}
+
+func TestIgnoredCommandLog(t *testing.T) {
+	for _, announcement := range []string{"task: [cleanup] exit 13", ""} {
+		row := runner.Row{Root: root, ID: "cleanup", Address: "t1", Status: "Completed"}
+		m := setup(&tasks{rows: []runner.Row{row}})
+		m.key("enter")
+		m.Update(output{ctx: t.Context(), steps: []runner.Step{
+			{Announcement: announcement, Address: "t1", Status: "Failed", Detail: "Exit code 13", Ignored: true},
+		}})
+		view := ansi.Strip(m.View().Content)
+		if !strings.Contains(view, "t1  ✗ Exit code 13 · error ignored") || !strings.Contains(view, "Task completed successfully") || strings.Contains(view, "Task failed") {
 			t.Fatal(view)
 		}
 	}

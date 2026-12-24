@@ -41,6 +41,42 @@ func TestTaskOutputOwnershipAndCache(t *testing.T) {
 	}
 }
 
+func TestIgnoredFailureRequiresMatchingTaskSuccess(t *testing.T) {
+	code := 13
+	term := core.Terminal{Address: "t1", State: "finished", ExitCode: &code, Labels: map[string]string{runLabel: "current"}}
+	for _, tc := range []struct {
+		state, run, reason string
+		ignored            bool
+	}{
+		{"Completed", "current", "exited", true},
+		{"Failed", "current", "exited", false},
+		{"Ready", "current", "exited", false},
+		{"Completed", "previous", "exited", false},
+		{"Completed", "current", "killed", false},
+	} {
+		term.Reason = tc.reason
+		p := progress{State: tc.state, run: tc.run}
+		if got := p.commandResult(term); got.Ignored != tc.ignored {
+			t.Fatalf("%+v: got %+v", tc, got)
+		}
+	}
+}
+
+func TestParallelFailureAndOutput(t *testing.T) {
+	e := engine{doc: snapshot{Tasks: make(map[string]progress)}, running: map[string]int{"build": 2}}
+	e.record("build", progress{State: "Running", Address: "t1"}, commandStep{Address: "t1"})
+	e.record("build", progress{State: "Running", Address: "t2"}, commandStep{Address: "t2"})
+	e.running["build"]--
+	e.record("build", progress{State: "Failed", Detail: "Task failed"})
+	e.record("build", progress{State: "Running", Address: "t3"}, commandStep{Address: "t3"})
+	e.running["build"]--
+	e.record("build", progress{State: "Completed"})
+	p := e.doc.Tasks["build"]
+	if p.State != "Failed" || len(p.Steps) != 3 || p.Steps[0].Address != "t1" || p.Steps[2].Address != "t3" {
+		t.Fatalf("successful sibling obscured failure or output: %+v", p)
+	}
+}
+
 func TestTaskHistoryBoundedAndReset(t *testing.T) {
 	e := &engine{doc: snapshot{Tasks: make(map[string]progress)}}
 	for i := range 200 {

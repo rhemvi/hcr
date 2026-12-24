@@ -1,12 +1,16 @@
 package project
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/go-task/task/v3"
+	"github.com/go-task/task/v3/args"
 	taskcli "github.com/go-task/task/v3/cli"
 	"github.com/go-task/task/v3/taskfile"
 )
@@ -62,6 +66,43 @@ func (p *Project) ReadStdin(input io.Reader) error {
 	content := text.String()
 	p.StdinTaskfile = &content
 	return nil
+}
+
+// ValidateTargets identifies a single parent even when its first command is another task.
+func (p Project) ValidateTargets(ctx context.Context, in *taskcli.Invocation) (string, error) {
+	if in.Status {
+		return "", nil
+	}
+	opts := taskcli.Options{}
+	if p.StdinTaskfile != nil {
+		opts.Stdin = strings.NewReader(*p.StdinTaskfile)
+	}
+	executor := in.Executor(opts)
+	if err := executor.SetupLocal(ctx); err != nil {
+		if errors.Is(err, taskfile.ErrRemoteTaskfile) {
+			return "", nil
+		}
+		return "", err
+	}
+	calls, globals := args.Parse(in.Args...)
+	if len(calls) == 0 {
+		calls = []*task.Call{{Task: "default"}}
+	}
+	executor.Taskfile.Vars.Merge(globals, nil)
+	if err := executor.ValidateCalls(calls...); err != nil {
+		return "", err
+	}
+	if len(calls) != 1 {
+		return "", nil
+	}
+	target, err := executor.GetTask(calls[0])
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(target.Task, "*") {
+		return calls[0].Task, nil
+	}
+	return target.Task, nil
 }
 
 // Discover never runs Taskfile shell expressions or requires a local Taskfile.

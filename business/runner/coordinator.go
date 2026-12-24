@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -45,6 +47,7 @@ type progress struct {
 	Steps   []commandStep `json:"steps,omitempty"`
 	Omitted bool          `json:"omitted,omitempty"`
 	run     string
+	failure string
 }
 
 type engine struct {
@@ -56,10 +59,18 @@ type engine struct {
 	doc       snapshot
 	version   uint64
 	stepBytes int
+	sequence  atomic.Uint64
+	running   map[string]int
 }
 
 func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, error) {
-	return s.launch(ctx, args, "")
+	in := s.project.Invocation
+	in.Args = args
+	target, err := s.project.ValidateTargets(ctx, &in)
+	if err != nil {
+		return core.Terminal{}, interp.ExitStatus(in.Report(err))
+	}
+	return s.launch(ctx, args, target)
 }
 
 func (s *Service) launch(ctx context.Context, args []string, target string) (core.Terminal, error) {
@@ -236,7 +247,18 @@ func (e *engine) update(id string, p progress, steps ...commandStep) {
 
 func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 	prior := e.doc.Tasks[id]
-	if p.State == "Waiting" || p.State == "Up to date" || len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" {
+	if len(steps) == 0 && e.running[id] > 0 {
+		switch p.State {
+		case "Failed":
+			prior.failure = p.Detail
+			e.doc.Tasks[id] = prior
+			return false
+		case "Completed", "Stopped", "Waiting", "Up to date":
+			return false
+		}
+	}
+	newExecution := len(steps) != 0 && p.State != "" && prior.State != "Running" && prior.State != "Waiting" && e.running[id] <= 1
+	if p.State == "Waiting" || p.State == "Up to date" || newExecution {
 		for _, step := range prior.Steps {
 			e.stepBytes -= step.size()
 		}
@@ -245,10 +267,14 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 	if p.State == "" {
 		p = prior
 	}
+	p.failure = prior.failure
+	if p.State == "Completed" && prior.failure != "" {
+		p.State, p.Detail = "Failed", prior.failure
+	}
 	if p.Address == "" {
 		p.Address = prior.Address
 	}
-	if len(steps) == 0 && (prior.State == "Timed out" || prior.State == "Ready" && p.State == "Completed" || prior.State == "Failed" && p.State == "Failed") {
+	if len(steps) == 0 && (prior.State == "Timed out" || prior.State == "Ready" && p.State == "Completed" || prior.State == "Failed" && (p.State == "Failed" || p.State == "Completed")) {
 		return false
 	}
 	if prior.State == "Starting" && p.State == "Failed" {
@@ -297,6 +323,13 @@ func (e *engine) State(name, state, detail string) {
 	}
 }
 
+// Task has already applied its run policy. Give overlapping commands their own Core names.
+func (e *engine) assignInstance(params *core.RunParams) {
+	instance := strconv.FormatUint(e.sequence.Add(1), 10)
+	params.Labels[instanceLabel] = instance
+	params.Name = auxiliaryName(e.Root(), e.run, params.Labels[roleLabel], params.Labels[commandLabel]+"\x00"+instance)
+}
+
 func (e *engine) spawn(ctx context.Context, cmd task.Command, role string) (core.Terminal, error) {
 	name := terminalName(e.Root(), cmd.Task)
 	if role != application {
@@ -315,6 +348,7 @@ func (e *engine) spawn(ctx context.Context, cmd task.Command, role string) (core
 	if _, ok := env["PATH"]; !ok {
 		env["PATH"] = os.Getenv("PATH")
 	}
+	ready := cmd.Ready != nil
 	cmd.Env = nil
 	cmd.Ready = nil
 	data, err := json.Marshal(cmd)
@@ -325,11 +359,32 @@ func (e *engine) spawn(ctx context.Context, cmd task.Command, role string) (core
 	if err := ctx.Err(); err != nil {
 		return core.Terminal{}, err
 	}
-	term, err := e.client.Run(ctx, core.RunParams{Argv: []string{e.binary, "__shell"}, CWD: cmd.Dir, Env: env, Name: name, Labels: labels(e.Root(), cmd.Task, role, e.run)})
+	params := core.RunParams{Argv: []string{e.binary, "__shell"}, CWD: cmd.Dir, Env: env, Name: name, Labels: labels(e.Root(), cmd.Task, role, e.run)}
+	if role == application && ready {
+		params.Labels[readyLabel] = "1"
+	}
+	term, err := e.client.Run(ctx, params)
+	if rpc, ok := errors.AsType[*core.RPCError](err); ok && rpc.Kind == "name_taken" && role != probe {
+		if role == application && (!cmd.Final || ready) {
+			current, getErr := e.client.Get(ctx, name)
+			if getErr != nil {
+				return core.Terminal{}, getErr
+			}
+			if owned(current) && current.Labels[rootLabel] == e.Root() && current.Labels[commandLabel] == cmd.Task &&
+				current.State == "live" && current.Labels[readyLabel] == "1" {
+				return current, nil
+			}
+			if ready {
+				return core.Terminal{}, fmt.Errorf("terminal name for %s is already in use", cmd.Task)
+			}
+		}
+		e.assignInstance(&params)
+		term, err = e.client.Run(ctx, params)
+	}
 	if err != nil && ctx.Err() != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if late, getErr := e.client.Get(cleanup, name); getErr == nil && owned(late) && late.Labels[runLabel] == e.run && late.State == "live" {
+		if late, getErr := e.client.Get(cleanup, params.Name); getErr == nil && owned(late) && late.Labels[runLabel] == e.run && late.State == "live" {
 			err = errors.Join(err, e.client.Kill(cleanup, late.Address))
 		}
 	}

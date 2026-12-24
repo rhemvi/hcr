@@ -71,7 +71,7 @@ type output struct {
 	steps []runner.Step
 }
 
-type taskKey struct{ root, id string }
+type taskKey struct{ root, id, instance string }
 
 type transition struct {
 	previous runner.Row
@@ -85,12 +85,12 @@ type changed struct {
 }
 
 func keyOf(row runner.Row) taskKey {
-	return taskKey{row.Root, row.ID}
+	return taskKey{row.Root, row.ID, row.Instance}
 }
 
 func (t transition) confirmed(row runner.Row) bool {
 	if t.status == "Stopping" {
-		return !row.Live && !row.Pending || !row.SameRun(t.previous)
+		return !row.Live && !row.Pending || !row.SameRun(t.previous) || row.Address != t.previous.Address
 	}
 	if row.Status == "Not started" {
 		return false

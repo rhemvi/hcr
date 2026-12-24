@@ -152,15 +152,6 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		_, err := tea.NewProgram(newDashboard(service, client.Socket), tea.WithContext(ctx)).Run()
 		return err
 	}
-	if !in.Status {
-		opts := taskcli.Options{}
-		if p.StdinTaskfile != nil {
-			opts.Stdin = strings.NewReader(*p.StdinTaskfile)
-		}
-		if err := in.ValidateLocalTargets(ctx, opts); err != nil {
-			return interp.ExitStatus(in.Report(err))
-		}
-	}
 	t, err := service.Launch(ctx, in.Args)
 	if err != nil {
 		return err

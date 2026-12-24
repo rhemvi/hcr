@@ -12,6 +12,7 @@ import (
 type Step struct {
 	Announcement, Address, Status, Detail string
 	Text, Problem                         string
+	Ignored                               bool
 }
 
 type taskOutput struct {
@@ -28,6 +29,15 @@ func terminalDetail(t core.Terminal) string {
 	return ""
 }
 
+// Only Task's successful result for this run can override a nonzero command exit.
+func (p progress) ignoredFailure(t core.Terminal) bool {
+	return p.State == "Completed" && p.run == t.Labels[runLabel] && t.ExitCode != nil && *t.ExitCode != 0 && status(t) == "Failed"
+}
+
+func (p progress) commandResult(t core.Terminal) Step {
+	return Step{Address: t.Address, Status: status(t), Detail: terminalDetail(t), Ignored: p.ignoredFailure(t)}
+}
+
 // Document addresses must match owned task terminals from the same list snapshot.
 func (r *Row) setOutput(p progress, terminals map[string]core.Terminal) {
 	if p.run != r.run && p.Address != r.Address {
@@ -40,21 +50,24 @@ func (r *Row) setOutput(p progress, terminals map[string]core.Terminal) {
 	included := false
 	for _, cmd := range p.Steps {
 		t, ok := terminals[cmd.Address]
-		step := Step{Announcement: cmd.Announcement}
+		var step Step
 		switch {
+		case r.Live && t.State == "live" && t.Address != r.Address:
+			continue
 		case cmd.Address == "":
 			step.Problem = "Could not start command"
 		case !ok || t.Labels[rootLabel] != r.Root || t.Labels[commandLabel] != r.ID || t.Labels[runLabel] != r.run:
 			step.Problem = "Terminal output unavailable"
 		default:
-			step.Address, step.Status, step.Detail = t.Address, status(t), terminalDetail(t)
+			step = p.commandResult(t)
 			included = included || t.Address == r.Address
 		}
+		step.Announcement = cmd.Announcement
 		steps = append(steps, step)
 	}
 	if !included && r.Address != "" {
 		t := terminals[r.Address]
-		steps = append(steps, Step{Address: r.Address, Status: status(t), Detail: terminalDetail(t)})
+		steps = append(steps, p.commandResult(t))
 	}
 	if len(steps) != 0 {
 		r.output = &taskOutput{steps: steps}
