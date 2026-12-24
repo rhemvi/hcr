@@ -9,7 +9,9 @@ Run and manage development tasks across repositories, directories, and Git workt
 
 ![HCR dashboard showing tasks in the current storefront project and running services from another project](.github/dashboard.png)
 
-HCR uses the **Task engine** to read `Taskfile.yml`, resolve variables and dependencies, and decide which commands need to run. For **managed runs**, HCR replaces Task’s default command executor with [Herdr Core](https://github.com/herdrdev/herdr-core). Core owns the terminals, so commands keep running when you close the dashboard or the shell that started them.
+HCR includes the [Task](https://taskfile.dev/) engine and supports nearly all Taskfile features. You can use most existing `Taskfile.yml` files unchanged. Run `hcr build` instead of `task build` and Task still resolves variables, runs dependencies and checks whether the build is up to date.
+
+For **managed runs**, HCR replaces Task’s default command executor with [Herdr Core](https://github.com/herdrdev/herdr-core). Core owns the terminals, so commands keep running when you close the dashboard or the shell that started them. HCR also adds [`ready`](#start-a-service-before-its-dependents), a Taskfile extension that lets dependent tasks start when a service is ready instead of waiting for it to exit.
 
 | Command | Where it runs |
 | --- | --- |
@@ -153,9 +155,24 @@ Migrating from `.hcr.toml`? Use each `id` as a task name and convert its `argv` 
 
 HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
 
-Listing, summaries, completion and dry runs don’t need Core. These inspections skip shell expressions and remote downloads, so `hcr --list --json` omits status checks. Use `hcr --init` to create a Taskfile and `hcr --completion bash` to generate shell completions.
+Listing, summaries, completion and dry runs don’t need Core. These inspections skip shell expressions and remote downloads, so `hcr --list --json` omits status checks. Use `hcr --init` to create a Taskfile.
 
 For colored listings, `--color=true` forces color even in a pipe and `--color=false` disables it. A nonempty `NO_COLOR` always disables color. Otherwise the flag takes precedence over `TASK_COLOR`, then `.taskrc.yml`, then `FORCE_COLOR`, `CI=true` and terminal detection.
+
+### Shell completion
+
+For Zsh, run this in your current shell or add it to `~/.zshrc` after `compinit`:
+
+```zsh
+source <(hcr --completion zsh)
+```
+
+If your Zsh setup doesn’t already initialize completion, run `autoload -Uz compinit && compinit` before the `source` line.
+
+- Type `hcr ` (with a trailing space) and press `Tab` twice to list public tasks from the current directory’s Taskfile.
+- Type `hcr go` and press `Tab` twice to narrow the list to names starting with `go`, such as `go:build` and `go:run`.
+
+Suggestions update when you switch directories. For Bash, use `source <(hcr --completion bash)`.
 
 ## Start a service before its dependents
 
