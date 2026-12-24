@@ -11,14 +11,18 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
-  nightly:
+  build:
+    name: build (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: ci
     runs-on: ubuntu-latest
-    concurrency: hcr-nightly
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin]
+        goarch: [amd64, arm64]
     env:
       GOWORK: 'off'
+      ARCHIVE: hcr_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,13 +31,41 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Package nightly binaries
+      - name: Build nightly binary
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         with:
           version: v2.20.7
-          args: release --snapshot --clean
+          args: build --snapshot --single-target --clean --output hcr
+      - name: Package nightly archive
+        run: tar -czf "$ARCHIVE" hcr README.md LICENSE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: hcr-nightly
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nightly-*
+          merge-multiple: true
+          path: dist
+      - name: Generate checksums for all four archives
+        working-directory: dist
+        run: sha256sum hcr_{darwin,linux}_{amd64,arm64}.tar.gz > checksums.txt
       - name: Publish or update the nightly prerelease
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)

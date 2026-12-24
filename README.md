@@ -240,7 +240,9 @@ export PATH="$PWD/.bin:$PATH"
 
 ### Releases
 
-A push to `master` runs the tests and updates the single `nightly` prerelease. Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
+After CI passes on `master`, four parallel jobs build nightly archives for Linux and macOS on amd64 and arm64. A final job collects all four archives, generates `checksums.txt`, and updates the single `nightly` prerelease if the commit is still at the tip of `master`.
+
+Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
 
 ```sh
 git tag v0.1.0
