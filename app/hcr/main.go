@@ -41,7 +41,13 @@ func run() error {
 		}
 		return runner.Coordinate(ctx, client, binary)
 	}
-	return runCLI(ctx, os.Args[1:], coreClient, binary)
+	return runCLI(ctx, os.Args[1:], func() (core.Client, error) {
+		client, err := coreClient()
+		if err != nil {
+			return client, err
+		}
+		return client, ensureCore(ctx, client.Socket)
+	}, binary)
 }
 
 func coreClient() (core.Client, error) {

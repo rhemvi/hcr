@@ -25,17 +25,7 @@ The dashboard shows tasks managed by HCR in the same local Core session. It does
 
 ## Install
 
-### 1. Install Herdr Core (required)
-
-**You must install Herdr Core (`hc`) before using the dashboard or running detached tasks.** Follow the [official Herdr Core installation instructions](https://github.com/herdrdev/herdr-core#install) for your platform, then start the server:
-
-```sh
-hc server start
-```
-
-HCR has been tested with `hc` 0.1.23. Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
-
-### 2. Install the HCR nightly build
+### 1. Install the HCR nightly build
 
 Download the archive for your platform and `checksums.txt` from the [nightly release](https://github.com/rhemvi/hcr/releases/tag/nightly). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
 
@@ -51,6 +41,16 @@ curl -fLO "$nightly/hcr_linux_amd64.tar.gz" &&
 ```
 
 Make sure `$HOME/.local/bin` is on your `PATH`. Run `hcr --version` to see which commit you installed. Keep the executable in place while managed runs are active.
+
+### 2. Set up Herdr Core for managed tasks
+
+Run `hcr` in an interactive terminal. If HCR finds neither a Core socket nor an installed `hc` or `herdr-core` on your `PATH` or in `~/.local/bin`, it offers to install and start Herdr Core. Enter `y` or `yes` to continue. Pressing Enter declines.
+
+On Linux and macOS, HCR uses `curl` to download the [official installer](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/distribution/install.sh), verifies its SHA-256 checksum, and runs it for version 0.1.23 with `~/.local/bin` as the install directory. Add that directory to your `PATH` to use `hc` directly.
+
+HCR leaves existing installations alone. If Core is stopped, run `hc server start`. For CI or redirected input or stderr, [install Core manually](https://github.com/herdrdev/herdr-core#install) and start it before running managed commands. Foreground tasks and Taskfile inspection work without Core.
+
+Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
 
 ## Quick start
 
