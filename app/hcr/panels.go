@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -52,37 +53,50 @@ func (m *dashboard) helpPanel() []string {
 		}
 		lines = append(lines, line)
 	}
-	return append(lines, hintLine(m.width, "Esc close", "↑↓ scroll"))
+	return append(lines, hintLines(m.width, 1, "Esc close", "↑↓ scroll")...)
 }
 
 func (m *dashboard) canConfirm() bool {
-	return m.width >= 24 && m.height >= 5
+	return m.width >= 28 && m.height >= 7
 }
 
-func (m *dashboard) confirmationPanel() []string {
-	if !m.canConfirm() {
-		return []string{"Esc cancel", "Enlarge terminal"}
-	}
+func (m *dashboard) confirmationPanel(backdrop string) string {
 	group := m.groups[0]
+	root := singleLine(group.root)
+	width := min(m.width-4, max(44, ansi.StringWidth(root)))
 	title, verb := "Stop local project?", "stop"
-	detail := fmt.Sprintf("%d running · %d pending", group.live, group.pending)
+	detail := "Delete logs and results"
 	if m.confirm == "C" {
 		title, verb = "Clear local history?", "clear"
-		detail = "Delete logs and results"
+	} else {
+		detail = fmt.Sprintf("%d running · %d pending", group.live, group.pending)
+		if ansi.StringWidth(detail) > width {
+			detail = fmt.Sprintf("%d active tasks", group.live+group.pending)
+		}
 	}
-	lines := []string{warning.Render(title), middle(singleLine(group.root), m.width), detail}
+	lines := []string{warning.Bold(true).Render(title), middle(root, width), detail}
 	if m.confirm == "d" {
 		for _, row := range m.rows[group.first:group.end] {
 			if !row.Live && !row.Pending {
 				continue
 			}
 			remaining := group.live + group.pending - (len(lines) - 3)
-			if len(lines) >= m.height-2 && remaining > 1 {
+			if len(lines) >= m.height-4 && remaining > 1 {
 				lines = append(lines, fmt.Sprintf("… %d more", remaining))
 				break
 			}
-			lines = append(lines, "  "+middle(singleLine(row.ID), m.width-2))
+			lines = append(lines, "  "+middle(singleLine(row.ID), width-2))
 		}
 	}
-	return append(lines, accent.Render("Esc cancel   Enter "+verb))
+	if len(lines)+4 <= m.height {
+		lines = append(lines, "")
+	}
+	lines = append(lines, accent.Render("Esc cancel   Enter "+verb))
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(warning.GetForeground()).
+		Padding(0, 1).Width(width + 4)
+	dialog := lipgloss.NewLayer(box.Render(strings.Join(lines, "\n")))
+	dialog.X((m.width - dialog.Width()) / 2).Y((m.height - dialog.Height()) / 2).Z(1)
+	return lipgloss.NewCompositor(lipgloss.NewLayer(border.Render(ansi.Strip(backdrop))), dialog).Render()
 }

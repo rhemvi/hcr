@@ -266,7 +266,7 @@ func (m *dashboard) grid(height int) []string {
 	return lines
 }
 
-func (m *dashboard) hints(row runner.Row, available bool) string {
+func (m *dashboard) hints(row runner.Row, available bool, limit int) []string {
 	keys := []string{"? help"}
 	if available && row.Live && row.Address != "" {
 		keys = append(keys, "a attach · Ctrl+] detach")
@@ -301,21 +301,46 @@ func (m *dashboard) hints(row runner.Row, available bool) string {
 		}
 	}
 	keys = append(keys, "r refresh")
-	return hintLine(m.width, keys...)
+	return hintLines(m.width, limit, keys...)
 }
 
-func hintLine(width int, keys ...string) string {
-	var line string
+func hintLines(width, limit int, keys ...string) []string {
+	const gap = "   "
+	lines := make([]string, 0, limit)
+	var line strings.Builder
+	used := 0
 	for _, key := range keys {
-		candidate := key
-		if line != "" {
-			candidate = line + "   " + key
+		size := ansi.StringWidth(key)
+		if size > width {
+			continue
 		}
-		if ansi.StringWidth(candidate) <= width {
-			line = candidate
+		if used > 0 && used+len(gap)+size > width {
+			if len(lines)+1 == limit {
+				continue
+			}
+			lines = append(lines, muted.Render(line.String()))
+			line.Reset()
+			used = 0
 		}
+		if used > 0 {
+			line.WriteString(gap)
+			used += len(gap)
+		}
+		line.WriteString(key)
+		used += size
 	}
-	return muted.Render(line)
+	return append(lines, muted.Render(line.String()))
+}
+
+// Keep the grid stable across selections and give complete card rows priority over extra hints.
+func (m *dashboard) cardFooterHeight() int {
+	const header, minimum, maximum = 2, 3, 5
+	space := m.height - header
+	grid := len(m.groups) + len(m.bands)*cardHeight
+	if grid > space-minimum {
+		grid = 1 + max(1, (space-minimum-1)/cardHeight)*cardHeight
+	}
+	return max(minimum, min(maximum, space-grid))
 }
 
 func (m *dashboard) footer() []string {
@@ -329,40 +354,39 @@ func (m *dashboard) footer() []string {
 		lines = append(lines, warning.Render(m.notice))
 	}
 	if len(m.rows) == 0 {
-		return append(lines, hintLine(m.width, "? help", "q quit", "r refresh"))
+		return append(lines, hintLines(m.width, 1, "? help", "q quit", "r refresh")...)
 	}
 	row := m.rows[m.selected]
 	transitioning := m.transitions[keyOf(row)].status != ""
+	available := m.connected && !m.syncing && !transitioning
 	if m.showOutput {
 		if summary := outputSummary(row); !transitioning && summary != "" {
 			lines = append(lines, strings.Split(ansi.Wordwrap(summary, max(1, m.width), ""), "\n")...)
 		}
-	} else {
-		count := muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows)))
-		name := middle(singleLine(row.ID), max(3, m.width-ansi.StringWidth(count)-1))
-		lines = append(lines, pair(accent.Render(name)+"  "+singleLine(row.Root), count, m.width))
-		slots := 3
-		const headerAndHints = 3
-		gridHeight := m.height - headerAndHints - slots
-		if gridHeight < 2*cardHeight || gridHeight%cardHeight == 0 {
-			slots = 2
-		}
-		detail := singleLine(row.Detail)
-		if transitioning {
-			detail = ""
-		}
-		description := strings.TrimSpace(singleLine(row.Description))
-		if description != "" && len(lines) < slots && (detail == "" || len(lines)+1 < slots) {
-			lines = append(lines, description)
-		}
-		if detail != "" && len(lines) < slots {
-			lines = append(lines, detail)
-		}
-		for len(lines) < slots {
-			lines = append(lines, "")
-		}
+		limit := max(1, min(2, m.height-len(lines)-3))
+		return append(lines, m.hints(row, available, limit)...)
 	}
-	return append(lines, m.hints(row, m.connected && !m.syncing && !transitioning))
+	count := muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows)))
+	name := middle(singleLine(row.ID), max(3, m.width-ansi.StringWidth(count)-1))
+	lines = append(lines, pair(accent.Render(name)+"  "+singleLine(row.Root), count, m.width))
+	budget := m.cardFooterHeight()
+	hints := m.hints(row, available, min(2, budget-2))
+	slots := budget - len(hints)
+	detail := singleLine(row.Detail)
+	if transitioning {
+		detail = ""
+	}
+	description := strings.TrimSpace(singleLine(row.Description))
+	if description != "" && len(lines) < slots && (detail == "" || len(lines)+1 < slots) {
+		lines = append(lines, description)
+	}
+	if detail != "" && len(lines) < slots {
+		lines = append(lines, detail)
+	}
+	for len(lines) < slots {
+		lines = append(lines, "")
+	}
+	return append(lines, hints...)
 }
 
 func outputSummary(row runner.Row) string {
@@ -491,12 +515,10 @@ func (m *dashboard) View() tea.View {
 	if m.width <= 0 || m.height <= 0 {
 		return view
 	}
-	if m.help || m.confirm != "" {
-		var panel []string
+	if m.help || m.confirm != "" && !m.canConfirm() {
+		panel := []string{"Esc cancel", "Enlarge terminal"}
 		if m.help {
 			panel = m.helpPanel()
-		} else {
-			panel = m.confirmationPanel()
 		}
 		panel = panel[:min(len(panel), m.height)]
 		for i, line := range panel {
@@ -518,6 +540,10 @@ func (m *dashboard) View() tea.View {
 		body = m.grid(height)
 	}
 	lines = append(lines, body[:min(len(body), height)]...)
+	if m.confirm != "" {
+		view.SetContent(m.confirmationPanel(strings.Join(lines, "\n")))
+		return view
+	}
 	for len(lines)+len(footer) < m.height {
 		lines = append(lines, "")
 	}

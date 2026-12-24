@@ -786,6 +786,34 @@ func TestProjectConfirmation(t *testing.T) {
 	}
 }
 
+func TestConfirmationFitsAfterResize(t *testing.T) {
+	rows := []runner.Row{api, api, api}
+	m := setup(&tasks{rows: rows})
+	for _, key := range []string{"d", "C"} {
+		m.key(key)
+		for _, size := range []tea.WindowSizeMsg{{Width: 99, Height: 22}, {Width: 28, Height: 7}} {
+			m.Update(size)
+			view := ansi.Strip(m.View().Content)
+			if !strings.Contains(view, root) || !strings.Contains(view, "Esc cancel   Enter ") {
+				t.Fatal(view)
+			}
+			if key == "d" && size.Height == 7 && !strings.Contains(view, "… 3 more") {
+				t.Fatal(view)
+			}
+			lines := strings.Split(view, "\n")
+			if len(lines) > size.Height {
+				t.Fatal(view)
+			}
+			for _, line := range lines {
+				if ansi.StringWidth(line) > size.Width {
+					t.Fatal(view)
+				}
+			}
+		}
+		m.key("esc")
+	}
+}
+
 func TestDashboardHelpAndShortLogs(t *testing.T) {
 	m := setup(&tasks{rows: []runner.Row{api}})
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -863,12 +891,24 @@ func TestShortcutHintsStayTogether(t *testing.T) {
 	m := setup(&tasks{rows: []runner.Row{api}})
 	for width := 33; width <= 140; width++ {
 		m.width = width
-		hints := ansi.Strip(m.hints(api, true))
-		if !strings.Contains(hints, "a attach · Ctrl+] detach") || ansi.StringWidth(hints) > width || strings.Contains(hints, "…") {
+		hints := m.hints(api, true, 2)
+		if len(hints) > 2 || !strings.Contains(hints[0], "a attach · Ctrl+] detach") {
 			t.Fatalf("width %d: %s", width, hints)
 		}
+		for _, line := range hints {
+			if ansi.StringWidth(line) > width || strings.Contains(line, "…") {
+				t.Fatalf("width %d: %s", width, line)
+			}
+		}
 	}
-	if got := ansi.Strip(hintLine(14, "? help", "C clean history", "s run")); got != "? help   s run" {
+	m.Update(tea.WindowSizeMsg{Width: 99, Height: 22})
+	view := ansi.Strip(m.View().Content)
+	for _, hint := range []string{"? help", "Ctrl+] detach", "d stop local project", "C clean project history", "r refresh"} {
+		if !strings.Contains(view, hint) {
+			t.Fatalf("missing %q: %s", hint, view)
+		}
+	}
+	if got := ansi.Strip(hintLines(14, 1, "? help", "C clean history", "s run")[0]); got != "? help   s run" {
 		t.Fatal(got)
 	}
 }
