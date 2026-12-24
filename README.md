@@ -240,14 +240,18 @@ export PATH="$PWD/.bin:$PATH"
 
 ### Releases
 
-A push to `master` runs the tests and updates the single `nightly` prerelease. Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
+Pushes to `master` and new version tags share one release workflow. After CI passes, four parallel jobs build archives for Linux and macOS on amd64 and arm64 using the pinned dependencies with `GOWORK=off`. A final job collects all four archives and generates `checksums.txt`.
+
+For `master`, the job updates the rolling `nightly` prerelease only if the commit is still at the tip of the branch. For a version tag, [GoReleaser](https://github.com/goreleaser/goreleaser) publishes the archives and SHA-256 checksums with a changelog.
+
+Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-After the tests pass, [GoReleaser](https://github.com/goreleaser/goreleaser) publishes the four archives, SHA256 checksums and a changelog. Both workflows build from the pinned dependencies with `GOWORK=off`. To try packaging locally without publishing, run `GOWORK=off goreleaser release --snapshot --clean`. The archives appear in `dist/`.
+To try packaging locally without publishing, run `GOWORK=off goreleaser release --snapshot --clean`. The archives appear in `dist/`.
 
 ### Work on the Task fork
 
