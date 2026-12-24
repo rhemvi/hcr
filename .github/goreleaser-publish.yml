@@ -1,0 +1,18 @@
+version: 2
+project_name: hcr
+dist: dist/publish
+
+git:
+  ignore_tags:
+    - nightly
+
+builds:
+  - skip: true
+
+release:
+  extra_files:
+    - glob: dist/hcr_*.tar.gz
+    - glob: dist/checksums.txt
+
+changelog:
+  use: git
