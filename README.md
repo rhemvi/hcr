@@ -115,6 +115,8 @@ Starting and stopping turn the card yellow immediately. HCR ignores repeat reque
 
 `Enter` shows the selected run’s commands in execution order with their terminal addresses, output and results. Overlapping runs have separate cards while active. Once all runs finish, the dashboard shows the one that finished last. Dependencies have their own cards. If Task’s checks pass and it skips the commands, the card turns green and shows **Up to date**. The log view shows Task’s message instead of old output. Silent mode suppresses the message, not the status.
 
+While the selected command is running, the dashboard observes its terminal without taking keyboard control. Colors and progress updates appear as the command writes them. Scrolling up freezes the view. Press `G` to reconnect to the live tail. Finished commands use Core’s plain-text history, even if you watched them run. If streaming is unavailable, the dashboard falls back to text snapshots and retries.
+
 When a command calls another task, each parent shows **Waiting** and names the task it is waiting for. For example, while `deploy` calls `build` and `build` calls `compile`, both `deploy` and `build` stay visible. Earlier command logs from the current run remain available.
 
 Stop any waiting parent with `s` or `hcr kill TASK` to cancel the entire run, including the remaining commands. To choose between waiting runs of the same task, use `hcr kill ADDRESS` with the coordinator address shown on the card or in `hcr ls`.

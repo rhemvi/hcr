@@ -100,7 +100,7 @@ func (m *dashboard) filter(switched bool) {
 	if match >= 0 {
 		m.selected = match
 		row := m.rows[match]
-		if !row.SameRun(previous) {
+		if !row.SameRun(previous) || m.styled != "" && (!row.Live || row.Address != previous.Address) {
 			m.resetLogs()
 		} else if !row.SameOutput(previous) {
 			m.stopRead()

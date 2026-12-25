@@ -30,13 +30,19 @@ const maxFrame = 16 << 20
 
 var errStreamEnded = errors.New("attach stream ended")
 
+type observer interface {
+	io.Writer
+	Resize(cols, rows int) error
+}
+
 type attachParams struct {
-	Terminal string `json:"terminal"`
-	Caller   string `json:"caller,omitempty"`
-	Cols     int    `json:"cols"`
-	Rows     int    `json:"rows"`
-	History  int    `json:"history"`
-	Observe  bool   `json:"observe"`
+	ResizeNotifications bool   `json:"resize_notifications,omitempty"`
+	Terminal            string `json:"terminal"`
+	Caller              string `json:"caller,omitempty"`
+	Cols                int    `json:"cols"`
+	Rows                int    `json:"rows"`
+	History             int    `json:"history"`
+	Observe             bool   `json:"observe"`
 }
 
 type stream struct {
@@ -48,6 +54,10 @@ type stream struct {
 
 func (c Client) Attach(ctx context.Context, address string, input *os.File, output io.Writer) (err error) {
 	params := attachParams{Terminal: address, Caller: os.Getenv("HC_TERMINAL_ID"), Cols: 80, Rows: 24, History: 10000, Observe: input == nil}
+	if _, ok := output.(observer); input == nil && ok {
+		params.ResizeNotifications = true
+		params.History = 100
+	}
 	var resize chan os.Signal
 	if input != nil && term.IsTerminal(int(input.Fd())) {
 		resize = make(chan os.Signal, 1)
@@ -165,7 +175,8 @@ func (s *stream) open(params attachParams) error {
 		return fmt.Errorf("terminal.attach: unexpected response frame %d", kind)
 	}
 	type result struct {
-		Channel uint32 `json:"channel"`
+		Channel             uint32 `json:"channel"`
+		ResizeNotifications bool   `json:"resize_notifications"`
 	}
 	reply, err := decode[result](req, payload)
 	if err != nil {
@@ -173,6 +184,9 @@ func (s *stream) open(params attachParams) error {
 	}
 	if reply.Channel == 0 {
 		return fmt.Errorf("terminal.attach: missing stream channel")
+	}
+	if params.ResizeNotifications && !reply.ResizeNotifications {
+		return errors.New("terminal.attach: resize notifications unavailable")
 	}
 	s.channel = reply.Channel
 	return s.conn.SetDeadline(time.Time{})
@@ -232,6 +246,15 @@ func (s *stream) receive(output io.Writer) error {
 			var credit [4]byte
 			binary.LittleEndian.PutUint32(credit[:], uint32(n))
 			if err := s.send(frameCredit, credit[:]); err != nil {
+				return err
+			}
+		case frameResize:
+			screen, ok := output.(observer)
+			if !ok || len(payload) != 4 {
+				return errors.New("terminal.attach: invalid resize frame")
+			}
+			cols, rows := binary.LittleEndian.Uint16(payload), binary.LittleEndian.Uint16(payload[2:])
+			if err := screen.Resize(int(cols), int(rows)); err != nil {
 				return err
 			}
 		case frameClose:

@@ -101,15 +101,34 @@ func (r Row) SameOutput(other Row) bool {
 
 // Reuse only final snapshots. A terminal that just exited needs one last read.
 func (s *Service) Read(ctx context.Context, row Row, previous []Step) []Step {
+	steps, _ := s.read(ctx, row, previous, "")
+	return steps
+}
+
+// ReadHistory leaves the live step to the observer and returns its index, or -1.
+func (s *Service) ReadHistory(ctx context.Context, row Row, previous []Step) ([]Step, int) {
+	var observe string
+	if row.Live {
+		observe = row.Address
+	}
+	return s.read(ctx, row, previous, observe)
+}
+
+func (s *Service) read(ctx context.Context, row Row, previous []Step, observe string) ([]Step, int) {
+	live := -1
 	if row.output == nil {
-		return nil
+		return nil, -1
 	}
 	steps := slices.Clone(row.output.steps)
 	for i, step := range steps {
 		if ctx.Err() != nil {
-			return nil
+			return nil, -1
 		}
 		if step.Address == "" {
+			continue
+		}
+		if step.Address == observe && step.Status == "Running" {
+			live = i
 			continue
 		}
 		if i < len(previous) && previous[i].Address == step.Address && previous[i].Status != "Running" && previous[i].Problem == "" {
@@ -123,5 +142,5 @@ func (s *Service) Read(ctx context.Context, row Row, previous []Step) []Step {
 		}
 		steps[i].Text = strings.TrimRight(text, "\n")
 	}
-	return steps
+	return steps, live
 }

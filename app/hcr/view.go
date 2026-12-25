@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rhemvi/hcr/business/runner"
 )
@@ -421,10 +422,40 @@ func outputSummary(row runner.Row) string {
 	return style.Render(result)
 }
 
+// Keep each wrapped row self-contained when scrolling hides the start of a color span.
+func appendStyledRows(lines []string, text string, width int) []string {
+	var style uv.Style
+	parser := ansi.GetParser()
+	defer ansi.PutParser(parser)
+	parser.SetHandler(ansi.Handler{HandleCsi: func(cmd ansi.Cmd, params ansi.Params) {
+		if cmd == 'm' {
+			uv.ReadStyle(params, &style)
+		}
+	}})
+	defer parser.SetHandler(ansi.Handler{})
+	for line := range strings.SplitSeq(text, "\n") {
+		if ansi.StringWidth(line) <= width {
+			lines = append(lines, line)
+			continue
+		}
+		for part := range strings.SplitSeq(ansi.Hardwrap(line, width, true), "\n") {
+			if !style.IsZero() {
+				part = style.String() + part
+			}
+			parser.Parse([]byte(part))
+			if !style.IsZero() {
+				part += ansi.ResetStyle
+			}
+			lines = append(lines, part)
+		}
+	}
+	return lines
+}
+
 func (m *dashboard) formatOutput() {
 	m.logs = nil
 	width := max(1, m.width)
-	for _, step := range m.steps {
+	for index, step := range m.steps {
 		title := strings.ReplaceAll(clean(step.Announcement), "\t", "    ")
 		if title != "" || step.Ignored {
 			state := singleLine(step.Address)
@@ -458,7 +489,9 @@ func (m *dashboard) formatOutput() {
 				m.logs = append(m.logs, line)
 			}
 		}
-		if text := strings.TrimRight(clean(step.Text), "\n"); text != "" {
+		if index == m.styledIndex && m.styled != "" {
+			m.logs = appendStyledRows(m.logs, m.styled, width)
+		} else if text := strings.TrimRight(clean(step.Text), "\n"); text != "" {
 			text = strings.ReplaceAll(text, "\t", "    ")
 			m.logs = append(m.logs, strings.Split(ansi.Hardwrap(text, width, true), "\n")...)
 		}
