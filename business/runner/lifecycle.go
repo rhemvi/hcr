@@ -43,7 +43,9 @@ func (s *Service) Start(ctx context.Context, row Row) error {
 
 func (s *Service) Stop(ctx context.Context, row Row) error {
 	if row.Pending && row.run != "" {
-		return s.cancelRun(ctx, row.run)
+		watchCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return s.cancelRun(ctx, row.run, s.listen(watchCtx, nil, row.run))
 	}
 	if !row.Live {
 		return fmt.Errorf("%s is not running", row.ID)
@@ -84,9 +86,11 @@ func (s *Service) kill(ctx context.Context, address string) error {
 }
 
 // Cancel through the document first so the scheduler stops submitting new work before teardown.
-func (s *Service) cancelRun(parent context.Context, run string) error {
+func (s *Service) cancelRun(parent context.Context, run string, events *eventStream) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
+	w := events.watch("", run)
+	defer w.close()
 	for {
 		var doc snapshot
 		version, err := s.client.DocGet(ctx, run, &doc)
@@ -105,10 +109,8 @@ func (s *Service) cancelRun(parent context.Context, run string) error {
 				return err
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(60 * time.Millisecond):
+		if err := w.wait(ctx); err != nil {
+			return err
 		}
 	}
 }
@@ -159,11 +161,17 @@ func (s *Service) Down(ctx context.Context) error {
 }
 
 func (s *Service) Shutdown(ctx context.Context, plan Shutdown) error {
+	var events *eventStream
+	if len(plan.coordinators) > 0 {
+		watchCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		events = s.listen(watchCtx, nil, "hcr-run-*")
+	}
 	var group errgroup.Group
 	group.SetLimit(8)
 	for _, t := range plan.coordinators {
 		group.Go(func() error {
-			if err := s.cancelRun(ctx, t.Name); err != nil {
+			if err := s.cancelRun(ctx, t.Name, events); err != nil {
 				if stopErr := s.kill(ctx, t.Address); stopErr != nil {
 					return errors.Join(err, stopErr)
 				}

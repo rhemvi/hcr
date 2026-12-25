@@ -196,6 +196,9 @@ func TestQAManaged(t *testing.T) {
 	t.Run("ignored-errors", q.ignoredErrors)
 	t.Run("readiness", q.readiness)
 	t.Run("shared-startup", q.sharedStartup)
+	t.Run("event-traffic", q.eventTraffic)
+	t.Run("event-exit", q.eventExit)
+	t.Run("event-shutdown", q.eventShutdown)
 	t.Run("timeout", func(t *testing.T) {
 		s := q.project(t, `  service:
     cmds: ['echo started >> trace; sleep 30']

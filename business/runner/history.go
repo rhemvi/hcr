@@ -50,6 +50,7 @@ func (s *Service) ShutdownAndClean(ctx context.Context, plan Shutdown) (bool, er
 	}
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	var w *watcher
 	for {
 		records, err := s.records(wait)
 		if err != nil {
@@ -65,10 +66,13 @@ func (s *Service) ShutdownAndClean(ctx context.Context, plan Shutdown) (bool, er
 		if !pending {
 			return s.cleanHistory(ctx, HistoryScope{All: true}, records)
 		}
-		select {
-		case <-wait.Done():
-			return false, fmt.Errorf("waiting for shutdown before clearing history: %w", wait.Err())
-		case <-time.After(60 * time.Millisecond):
+		if w == nil {
+			w = s.listen(wait, map[string]string{managedLabel: "1"}).watch("*", "")
+			defer w.close()
+			continue
+		}
+		if err := w.wait(wait); err != nil {
+			return false, fmt.Errorf("waiting for shutdown before clearing history: %w", err)
 		}
 	}
 }

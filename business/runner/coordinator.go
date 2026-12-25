@@ -54,6 +54,7 @@ type progress struct {
 
 type engine struct {
 	*Service
+	events    *eventStream
 	run       string
 	ctx       context.Context
 	cancel    context.CancelCauseFunc
@@ -137,6 +138,7 @@ func Coordinate(parent context.Context, client core.Client, binary string) error
 	}
 	watchCtx, stop := context.WithCancel(ctx)
 	defer stop()
+	e.events = s.listen(watchCtx, map[string]string{managedLabel: "1", rootLabel: s.Root()}, "hcr-run-*")
 	go e.watchCancellation(watchCtx)
 	opts := taskcli.Options{Engine: e}
 	if req.StdinTaskfile != nil {
@@ -182,24 +184,44 @@ func (e *engine) publish(ctx context.Context) error {
 }
 
 func (e *engine) watchCancellation(ctx context.Context) {
-	ticker := time.NewTicker(150 * time.Millisecond)
-	defer ticker.Stop()
+	w := e.events.watch("", e.run)
+	defer w.close()
+	for ctx.Err() == nil {
+		var request struct {
+			Cancel bool `json:"cancel"`
+		}
+		if _, err := e.client.DocGet(ctx, e.run, &request); err != nil {
+			if ctx.Err() == nil {
+				e.cancel(err)
+			}
+			return
+		}
+		if request.Cancel {
+			e.cancel(context.Canceled)
+			return
+		}
+		e.waitForExternalWrite(ctx, w)
+	}
+}
+
+// Ignore our own progress writes. Recheck even on a silent stream before cancelRun times out.
+func (e *engine) waitForExternalWrite(ctx context.Context, w *watcher) {
+	timeout := time.NewTimer(time.Second)
+	defer timeout.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			var request struct {
-				Cancel bool `json:"cancel"`
-			}
-			if _, err := e.client.DocGet(ctx, e.run, &request); err != nil {
-				if ctx.Err() == nil {
-					e.cancel(err)
-				}
+		case <-timeout.C:
+			return
+		case version := <-w.changes:
+			if version == 0 {
 				return
 			}
-			if request.Cancel {
-				e.cancel(context.Canceled)
+			e.mu.Lock()
+			published := e.version
+			e.mu.Unlock()
+			if version > published {
 				return
 			}
 		}

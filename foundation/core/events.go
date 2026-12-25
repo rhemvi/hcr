@@ -9,8 +9,22 @@ import (
 	"time"
 )
 
+type Event struct {
+	Type     string `json:"type"`
+	Terminal string `json:"terminal"`
+	Data     struct {
+		Name    string `json:"name"`
+		Version uint64 `json:"version"`
+	} `json:"data"`
+}
+
 // Subscribe reports a snapshot on connection or missed events, then each event type in order.
 func (c Client) Subscribe(ctx context.Context, labels map[string]string, docs []string, notify func(string)) error {
+	return c.SubscribeEvents(ctx, labels, docs, func(event Event) { notify(event.Type) })
+}
+
+// SubscribeEvents includes terminal and document identifiers for targeted refreshes.
+func (c Client) SubscribeEvents(ctx context.Context, labels map[string]string, docs []string, notify func(Event)) error {
 	dialer := net.Dialer{Timeout: queryTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", c.Socket)
 	if err != nil {
@@ -30,7 +44,7 @@ func (c Client) Subscribe(ctx context.Context, labels map[string]string, docs []
 	if _, err := plain[struct{}](conn, reader, "events.subscribe", params); err != nil {
 		return err
 	}
-	notify("snapshot")
+	notify(Event{Type: "snapshot"})
 	decoder := json.NewDecoder(reader)
 	for ctx.Err() == nil {
 		if err := conn.SetReadDeadline(time.Now().Add(45 * time.Second)); err != nil {
@@ -38,9 +52,7 @@ func (c Client) Subscribe(ctx context.Context, labels map[string]string, docs []
 		}
 		var msg struct {
 			Method string `json:"method"`
-			Params struct {
-				Type string `json:"type"`
-			} `json:"params"`
+			Params Event  `json:"params"`
 		}
 		if err := decoder.Decode(&msg); err != nil {
 			if ctx.Err() != nil {
@@ -50,9 +62,9 @@ func (c Client) Subscribe(ctx context.Context, labels map[string]string, docs []
 		}
 		switch msg.Method {
 		case "missed":
-			notify("snapshot")
+			notify(Event{Type: "snapshot"})
 		case "event":
-			notify(msg.Params.Type)
+			notify(msg.Params)
 		}
 	}
 	return ctx.Err()

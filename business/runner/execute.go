@@ -103,19 +103,23 @@ func exitError(t core.Terminal) error {
 }
 
 func (e *engine) wait(ctx context.Context, t core.Terminal) error {
-	for t.State == "live" {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(75 * time.Millisecond):
-		}
-		var err error
-		t, err = e.client.Get(ctx, t.Address)
+	if t.State != "live" {
+		return exitError(t)
+	}
+	w := e.events.watch(t.Address, "")
+	defer w.close()
+	for {
+		current, err := e.client.Get(ctx, t.Address)
 		if err != nil {
 			return err
 		}
+		if current.State != "live" {
+			return exitError(current)
+		}
+		if err := w.wait(ctx); err != nil {
+			return err
+		}
 	}
-	return exitError(t)
 }
 
 // The coordinator observes output; only explicit attachments take interactive control.
