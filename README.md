@@ -2,7 +2,7 @@
 
 **Multiple projects. Persistent tasks. One dashboard.**
 
-**[Read the docs](https://rhemvi.github.io/hcr-docs/docs/)**
+**[Read the docs](https://rhemvi.github.io/hcr-docs/)**
 
 Run and manage development tasks across repositories, directories, and Git worktrees. Close your terminal, switch projects, or start a new session — your tasks keep running and remain accessible from anywhere.
 
