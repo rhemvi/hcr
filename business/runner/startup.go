@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/rhemvi/hcr/foundation/core"
 )
@@ -72,6 +71,7 @@ func (e *engine) reuse(id string, term core.Terminal) {
 // Only callers that joined an in-flight startup inherit its failure. Later runs may retry.
 func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, error) {
 	joined := false
+	var w *watcher
 	for {
 		coordinators, err := e.client.List(ctx, map[string]string{roleLabel: coordinator, runLabel: owner, rootLabel: e.Root()})
 		if err != nil {
@@ -80,6 +80,11 @@ func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, err
 		active := len(coordinators) == 1 && coordinators[0].State == "live" && owned(coordinators[0])
 		if !active && !joined {
 			return "", nil
+		}
+		if w == nil {
+			w = e.events.watch(coordinators[0].Address, owner)
+			defer w.close()
+			continue
 		}
 		var doc snapshot
 		if _, err := e.client.DocGet(ctx, owner, &doc); err != nil {
@@ -106,10 +111,8 @@ func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, err
 			e.update(id, progress{State: "Waiting", Detail: "Waiting for service startup", Joining: true})
 			joined = true
 		}
-		select {
-		case <-ctx.Done():
-			return "", context.Cause(ctx)
-		case <-time.After(75 * time.Millisecond):
+		if err := w.wait(ctx); err != nil {
+			return "", err
 		}
 	}
 }

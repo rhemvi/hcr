@@ -260,3 +260,22 @@ func TestBadResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscribeEventIdentity(t *testing.T) {
+	client := expectRPC(t, "events.subscribe", `{"labels":{"managed":"1"},"docs":["run-*"]}`, `{"jsonrpc":"2.0","id":1,"result":{}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"finished","terminal":"t7","data":{"exit_code":0}}}
+{"jsonrpc":"2.0","method":"missed","params":{"seq":7}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"doc","data":{"name":"run-1","version":2}}}`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var got []Event
+	err := client.SubscribeEvents(ctx, map[string]string{"managed": "1"}, []string{"run-*"}, func(e Event) {
+		got = append(got, e)
+		if e.Type == "doc" {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || len(got) != 4 || got[0].Type != "snapshot" || got[1].Terminal != "t7" || got[1].Type != "finished" || got[2].Type != "snapshot" || got[3].Data.Name != "run-1" || got[3].Data.Version != 2 {
+		t.Fatalf("events=%+v err=%v", got, err)
+	}
+}
