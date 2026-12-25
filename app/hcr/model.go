@@ -23,6 +23,7 @@ type dashboardService interface {
 	Down(context.Context) error
 	CleanHistory(context.Context, runner.HistoryScope) (bool, error)
 	Read(context.Context, runner.Row, []runner.Step) []runner.Step
+	ReadHistory(context.Context, runner.Row, []runner.Step) ([]runner.Step, int)
 	Attach(context.Context, runner.Row, *os.File, io.Writer) error
 }
 
@@ -52,17 +53,19 @@ type dashboard struct {
 	notice      string
 	transitions map[taskKey]transition
 
-	confirm    string
-	help       bool
-	helpOffset int
-	showOutput bool
-	cancelRead context.CancelFunc
-	readID     uint64
-	steps      []runner.Step
-	logs       []string
-	scroll     int
-	paused     bool
-	complete   bool
+	confirm     string
+	help        bool
+	helpOffset  int
+	showOutput  bool
+	cancelRead  context.CancelFunc
+	readID      uint64
+	steps       []runner.Step
+	styled      string
+	styledIndex int
+	logs        []string
+	scroll      int
+	paused      bool
+	complete    bool
 }
 
 type outputTick uint64
@@ -74,8 +77,10 @@ type listed struct {
 }
 
 type output struct {
-	ctx   context.Context
-	steps []runner.Step
+	ctx    context.Context
+	steps  []runner.Step
+	stream *observation
+	styled string
 }
 
 type taskKey struct{ root, id, instance string }
@@ -184,6 +189,7 @@ func (m *dashboard) stopRead() {
 
 func (m *dashboard) resetLogs() {
 	m.steps, m.logs = nil, nil
+	m.styled = ""
 	m.scroll = 0
 	m.paused, m.complete = false, false
 	m.stopRead()
@@ -201,8 +207,37 @@ func (m *dashboard) readOutput() tea.Cmd {
 	m.cancelRead = cancel
 	service, previous := m.service, m.steps
 	return func() tea.Msg {
-		return output{ctx, service.Read(ctx, row, previous)}
+		steps, index := service.ReadHistory(ctx, row, previous)
+		if index >= 0 && ctx.Err() == nil {
+			return observe(ctx, service, row, steps, index)
+		}
+		return output{ctx: ctx, steps: steps}
 	}
+}
+
+func (m *dashboard) applyOutput(msg output) tea.Cmd {
+	if msg.ctx.Err() != nil {
+		return nil
+	}
+	if m.logs == nil || m.styled != msg.styled || !slices.Equal(m.steps, msg.steps) {
+		m.steps, m.styled = msg.steps, msg.styled
+		if msg.stream != nil {
+			m.styledIndex = msg.stream.index
+		}
+		m.formatOutput()
+	}
+	if msg.stream != nil {
+		return msg.stream.next
+	}
+	m.stopRead()
+	m.complete = !slices.ContainsFunc(msg.steps, func(step runner.Step) bool {
+		return step.Status == "Running" || step.Address != "" && step.Problem != ""
+	})
+	if m.complete {
+		return nil
+	}
+	id := m.readID
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return outputTick(id) })
 }
 
 func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -239,21 +274,12 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case listed:
 		return m, m.applyList(msg)
-	case output:
+	case streamEnded:
 		if msg.ctx.Err() == nil {
-			m.stopRead()
-			if m.logs == nil || !slices.Equal(m.steps, msg.steps) {
-				m.steps = msg.steps
-				m.formatOutput()
-			}
-			m.complete = !slices.ContainsFunc(msg.steps, func(step runner.Step) bool {
-				return step.Status == "Running" || step.Address != "" && step.Problem != ""
-			})
-			if !m.complete {
-				id := m.readID
-				return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return outputTick(id) })
-			}
+			return m, msg.fallback(m.service, m.rows[m.selected], m.steps)
 		}
+	case output:
+		return m, m.applyOutput(msg)
 	case changed:
 		m.pending = false
 		if m.ctx.Err() != nil {

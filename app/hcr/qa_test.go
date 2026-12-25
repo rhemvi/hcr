@@ -196,6 +196,8 @@ func TestQAManaged(t *testing.T) {
 	t.Run("ignored-errors", q.ignoredErrors)
 	t.Run("readiness", q.readiness)
 	t.Run("shared-startup", q.sharedStartup)
+	t.Run("dashboard-stream", q.dashboardStream)
+	t.Run("dashboard-attach", q.dashboardAttach)
 	t.Run("event-traffic", q.eventTraffic)
 	t.Run("event-exit", q.eventExit)
 	t.Run("event-shutdown", q.eventShutdown)

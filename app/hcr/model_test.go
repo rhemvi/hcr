@@ -53,6 +53,10 @@ func (s *tasks) List(ctx context.Context) ([]runner.Row, error) {
 	return slices.Clone(s.rows), s.listErr
 }
 
+func (s *tasks) ReadHistory(ctx context.Context, row runner.Row, previous []runner.Step) ([]runner.Step, int) {
+	return s.Read(ctx, row, previous), -1
+}
+
 func (s *tasks) Read(ctx context.Context, row runner.Row, _ []runner.Step) []runner.Step {
 	s.readCtx = ctx
 	s.reads = append(s.reads, row.Address)

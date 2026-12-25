@@ -144,3 +144,21 @@ func TestReadinessFailurePreservesStepsAndBlocksDependent(t *testing.T) {
 		t.Fatalf("db=%+v api=%+v", db, api)
 	}
 }
+
+func TestReadHistoryLeavesOnlyActiveStepToObserver(t *testing.T) {
+	previous := []Step{{Address: "t1", Status: "Completed", Text: "prepare"}, {Address: "t2", Status: "Running", Text: "old output"}}
+	row := Row{Address: "t2", Live: true, output: &taskOutput{steps: []Step{
+		{Address: "t1", Status: "Completed"}, {Address: "t2", Status: "Running"},
+	}}}
+	s := &Service{}
+	steps, live := s.ReadHistory(t.Context(), row, previous)
+	if live != 1 || steps[0].Text != "prepare" || steps[1].Text != "" || steps[1].Problem != "" {
+		t.Fatalf("steps=%+v live=%d", steps, live)
+	}
+	row.Live = false
+	row.output.steps[1].Status = "Completed"
+	steps, live = s.ReadHistory(t.Context(), row, previous)
+	if live != -1 || steps[1].Text != "" || steps[1].Problem == "" {
+		t.Fatalf("expected a fresh final read: %+v live=%d", steps, live)
+	}
+}

@@ -83,12 +83,17 @@ func startAttach(t *testing.T, ctx context.Context, input *os.File, output io.Wr
 			Terminal            string
 			History, Cols, Rows int
 			Observe             bool
+			ResizeNotifications bool `json:"resize_notifications"`
 		}
 	}
 	if err := json.Unmarshal(request, &attach); err != nil {
 		t.Fatal(err)
 	}
 	p := attach.Params
+	_, screen := output.(observer)
+	if p.ResizeNotifications != (screen && input == nil) {
+		t.Fatalf("unexpected resize subscription %s", request)
+	}
 	if attach.ID != 2 || attach.Method != "terminal.attach" || p.Terminal != "t7" || p.History < 1 || p.Rows <= 0 || p.Cols <= 0 || p.Observe != (input == nil) {
 		t.Fatalf("bad attach request: %s", request)
 	}
@@ -174,5 +179,62 @@ func TestAttachFinished(t *testing.T) {
 	var failure *RPCError
 	if err := wait(); !errors.As(err, &failure) || failure.Kind != "finished" {
 		t.Fatalf("Attach error = %v", err)
+	}
+}
+
+type observedGrid struct {
+	bytes.Buffer
+	dimensions [2]int
+}
+
+func (g *observedGrid) Resize(cols, rows int) error {
+	g.dimensions = [2]int{cols, rows}
+	return nil
+}
+
+func TestObserveGrid(t *testing.T) {
+	for _, mode := range []string{"resize", "malformed", "unsupported"} {
+		t.Run(mode, func(t *testing.T) {
+			grid := new(observedGrid)
+			conn, wait := startAttach(t, t.Context(), nil, grid)
+			reply := `{"jsonrpc":"2.0","id":2,"result":{"channel":513,"resize_notifications":true}}`
+			if mode == "unsupported" {
+				reply = `{"jsonrpc":"2.0","id":2,"result":{"channel":513}}`
+			}
+			if _, err := conn.Write(testFrame(0, 0, reply)); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "unsupported" {
+				if err := wait(); err == nil {
+					t.Fatal("unconfirmed resize notifications")
+				}
+				return
+			}
+			size := "\x40\x01\x15\x00"
+			if mode == "malformed" {
+				size = size[:3]
+			}
+			if _, err := conn.Write(testFrame(513, frameResize, size)); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "malformed" {
+				if err := wait(); err == nil {
+					t.Fatal("accepted truncated resize")
+				}
+				return
+			}
+			if _, err := conn.Write(testFrame(513, frameData, "paint")); err != nil {
+				t.Fatal(err)
+			}
+			if got := readTestFrame(t, conn, 513, frameCredit); !bytes.Equal(got, []byte{5, 0, 0, 0}) {
+				t.Fatalf("wrong credit: %v", got)
+			}
+			if _, err := conn.Write(testFrame(513, frameClose, "")); err != nil {
+				t.Fatal(err)
+			}
+			if err := wait(); err != nil || grid.dimensions != [2]int{320, 21} || grid.String() != "paint" {
+				t.Fatalf("grid %+v, err %v", grid, err)
+			}
+		})
 	}
 }
