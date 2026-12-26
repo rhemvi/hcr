@@ -8,10 +8,12 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.InputMethodManager
@@ -60,8 +62,11 @@ class MainActivity : Activity() {
             setBackgroundColor(base)
             isFillViewport = true
             setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val padding = insets.getInsets(WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    v.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+                }
                 insets
             }
         }
@@ -75,7 +80,7 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 key = result.getOrNull()
                 connectButton.isEnabled = key != null
-                result.exceptionOrNull()?.let { message.text = "Could not load the SSH key. ${it.message}" }
+                result.exceptionOrNull()?.let { message.text = getString(R.string.key_error, it.message.orEmpty()) }
                 showKey()
             }
         }
@@ -153,7 +158,7 @@ class MainActivity : Activity() {
         val username = user.text.toString().trim()
         val number = port.text.toString().toIntOrNull() ?: 0
         if (address.isEmpty() || address.any { it.isWhitespace() || it in "/@" } || username.isBlank() || number !in 1..65535) {
-            message.text = "Enter a hostname, SSH username and port between 1 and 65535."
+            message.setText(R.string.invalid_host)
             return
         }
         hideKeyboard()
@@ -161,7 +166,7 @@ class MainActivity : Activity() {
         endpoint = target
         val pin = "key:${target.server}"
         message.text = ""
-        connectButton.text = "Connecting…   Cancel"
+        connectButton.setText(R.string.cancel_connect)
         listOf(host, port, user).forEach { it.isEnabled = false }
         lateinit var ssh: SshConnection
         ssh = SshConnection(target, identity, saved.getString(pin, null),
@@ -228,7 +233,7 @@ class MainActivity : Activity() {
         machine = row.button("Machine", weight = 1f) { switchTo("") }
         open = row.button("Open project", true, weight = 1.3f, gap = 10) {
             val path = project.text.toString().trim()
-            if (path.isEmpty()) message.text = "Enter a project directory." else switchTo(path)
+            if (path.isEmpty()) message.setText(R.string.invalid_directory) else switchTo(path)
         }
         message = screen.label("", 14, danger, top = 6)
         scope = screen.label("", 20, ink, true, top = 14)

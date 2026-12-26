@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">HCR Remote</string>
+    <string name="key_error">Could not load the SSH key. %1$s</string>
+    <string name="invalid_host">Enter a hostname, SSH username and port between 1 and 65535.</string>
+    <string name="cancel_connect">Connecting… Cancel</string>
+    <string name="invalid_directory">Enter a project directory.</string>
+</resources>
