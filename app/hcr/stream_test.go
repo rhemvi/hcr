@@ -93,6 +93,8 @@ func (q qaCore) dashboardStream(t *testing.T) {
 	defer advance()
 	last, updated, finish := qaGate(t)
 	defer finish()
+	final, entered, release := qaGate(t)
+	defer release()
 	s := measured.project(t, `  demo:
     silent: true
     cmds:
@@ -103,6 +105,9 @@ func (q qaCore) dashboardStream(t *testing.T) {
         curl --noproxy "*" -fsS `+first+`
         printf 'old\r\033[2K\033[32mgreen\033[0m\r\n'
         curl --noproxy "*" -fsS `+last+`
+      - |
+        printf '\033[34mfinal step\033[0m\r\n'
+        curl --noproxy "*" -fsS `+final+`
         echo finished
 `)
 	run := qaLaunch(t, s, "demo")
@@ -170,8 +175,18 @@ func (q qaCore) dashboardStream(t *testing.T) {
 	next = m.key("enter")
 	frame("green")
 	finish()
+	entered()
+	_, next = m.Update(m.key("r")())
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "green") {
+		t.Fatalf("previous output disappeared between commands: %q", view)
+	}
+	frame("final step")
+	release()
 	q.wait(t, run, true)
 	_, read := m.Update(m.key("r")())
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "final step") {
+		t.Fatalf("live output disappeared before history arrived: %q", view)
+	}
 	m.Update(nextDashboardMessage(t, read))
 	if m.styled != "" || !m.complete || !strings.Contains(ansi.Strip(m.View().Content), "finished") {
 		t.Fatalf("finished output: %q", m.logs)
@@ -179,7 +194,7 @@ func (q qaCore) dashboardStream(t *testing.T) {
 	m.key("esc")
 	meter.counts()
 	m.Update(nextDashboardMessage(t, m.key("enter")))
-	if got := meter.counts(); got["hello"] != 0 || got["terminal.read"] != 2 || m.styled != "" {
+	if got := meter.counts(); got["hello"] != 0 || got["terminal.read"] != 3 || m.styled != "" {
 		t.Fatalf("expected plain history on reopen: %v", got)
 	}
 }

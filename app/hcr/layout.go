@@ -100,14 +100,11 @@ func (m *dashboard) filter(switched bool) {
 	if match >= 0 {
 		m.selected = match
 		row := m.rows[match]
-		if !row.SameRun(previous) || m.styled != "" && (!row.Live || row.Address != previous.Address) {
+		if !row.SameRun(previous) {
 			m.resetLogs()
-		} else if !row.SameOutput(previous) {
+		} else if !row.SameOutput(previous) || row.Live != previous.Live {
 			m.stopRead()
 			m.complete = false
-			if !m.paused {
-				m.logs = nil
-			}
 		}
 	} else {
 		m.selected = max(0, min(m.selected, len(m.rows)-1))

@@ -165,6 +165,7 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	m.listErr = nil
 	m.connected = true
 	m.reconcile(msg.rows)
+	readID := m.readID
 	m.setRows(msg.rows)
 	if !m.localActions() {
 		m.confirm = ""
@@ -173,7 +174,7 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	if m.dirty {
 		next = m.refresh()
 	}
-	if resume || m.logs == nil {
+	if resume || m.readID != readID {
 		return tea.Batch(next, m.readOutput())
 	}
 	return next
