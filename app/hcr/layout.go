@@ -13,10 +13,11 @@ type scope int
 const (
 	allProjects scope = iota
 	localProject
-	globalActive
+	localActive
+	remoteActive
 )
 
-var scopeNames = [...]string{"All", "Local", "Global"}
+var scopeNames = [...]string{"All", "Project", "This PC", "Remote"}
 
 type projectGroup struct {
 	machine       string
@@ -69,10 +70,11 @@ func (m *dashboard) filter(switched bool) {
 				break
 			}
 		}
-	case globalActive:
+	case localActive, remoteActive:
+		remote := m.scope == remoteActive
 		m.active = m.active[:0]
 		for _, row := range m.all {
-			if row.Live || row.Pending {
+			if (row.Machine != "") == remote && (row.Live || row.Pending) {
 				m.active = append(m.active, row)
 			}
 		}

@@ -87,13 +87,17 @@ func (m *dashboard) header() string {
 			live += group.live
 		}
 		state = good.Render(fmt.Sprintf("● %d live", live))
-		if m.remoteIssue != "" && m.scope != localProject {
+		if m.remoteIssue != "" && (m.scope == allProjects || m.scope == remoteActive) {
 			state = warning.Render(fit(singleLine(m.remoteIssue), max(1, m.width/2))) + "  " + state
 		}
 	} else if m.listErr != nil {
 		state = warning.Render("Disconnected · stale")
 	}
-	return pair(accent.Render("HCR")+"  "+singleLine(m.service.Root()), state, m.width)
+	location := singleLine(m.service.Root())
+	if m.scope == remoteActive {
+		location = "Remote machines"
+	}
+	return pair(accent.Render("HCR")+"  "+location, state, m.width)
 }
 
 const cardHeight = 5
@@ -165,8 +169,11 @@ func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]st
 	}
 }
 
+var tabWidth = ansi.StringWidth(strings.Join(scopeNames[:], "  ")) + 2
+
 func (m *dashboard) tabs() string {
-	if m.width < 21 {
+	const hint = "    Tab switch"
+	if m.width < tabWidth {
 		return accent.Render(scopeNames[m.scope]) + muted.Render("  Tab")
 	}
 	var tabs strings.Builder
@@ -180,8 +187,8 @@ func (m *dashboard) tabs() string {
 			tabs.WriteString(muted.Render(name))
 		}
 	}
-	if m.width >= 35 {
-		tabs.WriteString(muted.Render("    Tab switch"))
+	if m.width >= tabWidth+len(hint) {
+		tabs.WriteString(muted.Render(hint))
 	}
 	return tabs.String()
 }
@@ -192,7 +199,7 @@ func (m *dashboard) projectTitle(group projectGroup, firstOther bool) string {
 	if group.machine != "" {
 		title = singleLine(group.machine) + " · " + title
 	} else if group.root == m.service.Root() {
-		if m.scope == globalActive {
+		if m.scope == localActive {
 			title = name + "  " + muted.Render("here")
 		} else {
 			title = "Current project · " + name
@@ -220,8 +227,10 @@ func (m *dashboard) grid(height int) []string {
 		switch m.scope {
 		case localProject:
 			return []string{"No tasks in this project.", muted.Render("Open HCR in a directory with a Taskfile.")}
-		case globalActive:
-			return []string{"No running or pending HCR tasks in this Core session."}
+		case localActive:
+			return []string{"No running or pending tasks on this PC."}
+		case remoteActive:
+			return []string{"No running or pending tasks on remote machines."}
 		default:
 			return []string{strong.Render("No running HCR tasks."), muted.Render("Open HCR in a project with a Taskfile to start tasks.")}
 		}
@@ -297,7 +306,7 @@ func (m *dashboard) hints(row runner.Row, available bool, limit int) []string {
 				keys = append(keys, "s start")
 			}
 		}
-		if !m.showOutput && row.Local {
+		if !m.showOutput && row.CanRestart() {
 			keys = append(keys, "R restart")
 		}
 		if row.CanCleanHistory() {

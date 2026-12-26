@@ -102,16 +102,27 @@ func (row Row) matchesRemote(t core.Terminal) bool {
 }
 
 func (s *Service) Restart(ctx context.Context, row Row) error {
+	if row.Machine != "" {
+		if !row.CanRestart() {
+			return fmt.Errorf("cannot restart %q on %s", row.ID, row.Machine)
+		}
+		_, err := submitRemote(ctx, s.client, row.Machine, row.Root, []string{"restart", row.ID}, row)
+		return err
+	}
+	_, err := s.restart(ctx, row)
+	return err
+}
+
+func (s *Service) restart(ctx context.Context, row Row) (core.Terminal, error) {
 	if row.Machine != "" || !row.Local || row.Root != s.Root() {
-		return fmt.Errorf("restart %q from its project directory", row.ID)
+		return core.Terminal{}, fmt.Errorf("restart %q from its project directory", row.ID)
 	}
 	if row.Live || row.Pending {
 		if err := s.Stop(ctx, row); err != nil {
-			return err
+			return core.Terminal{}, err
 		}
-		row.Live, row.Pending = false, false
 	}
-	return s.Start(ctx, row)
+	return s.launch(ctx, []string{row.ID}, row.ID)
 }
 
 func (s *Service) kill(ctx context.Context, address string) error {
