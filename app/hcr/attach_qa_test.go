@@ -13,11 +13,15 @@ import (
 )
 
 func (q qaCore) dashboardAttach(t *testing.T) {
+	q.attachRoundTrip(t, q)
+}
+
+func (q qaCore) attachRoundTrip(t *testing.T, owner qaCore) {
 	measured, meter := q.metered(t)
 	first, receivedFirst, resumeFirst := qaGate(t)
 	second, receivedSecond, resumeSecond := qaGate(t)
 	end, finished, finish := qaGate(t)
-	s := q.project(t, `  interactive:
+	s := owner.project(t, `  interactive:
     silent: true
     cmds:
       - |
@@ -35,6 +39,9 @@ func (q qaCore) dashboardAttach(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, q.binary)
 	cmd.Dir = s.Root()
+	if owner.client != q.client {
+		cmd.Dir = t.TempDir()
+	}
 	cmd.Env = append(q.env, "TERM=xterm-256color", "HC_SOCKET="+measured.client.Socket)
 	screen := newLiveScreen()
 	defer screen.close()
@@ -105,5 +112,5 @@ func (q qaCore) dashboardAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 	finish()
-	q.wait(t, run, true)
+	owner.wait(t, run, true)
 }

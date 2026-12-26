@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,10 +81,18 @@ func (w *watcher) wait(ctx context.Context) error {
 
 // Share a single subscription across the operation. Reconcile during outages and on reconnect.
 func (s *Service) listen(ctx context.Context, labels map[string]string, docs ...string) *eventStream {
+	return s.listenOn(ctx, "", labels, docs...)
+}
+
+func (s *Service) listenOn(ctx context.Context, machine string, labels map[string]string, docs ...string) *eventStream {
 	stream := &eventStream{watchers: make(map[*watcher]struct{})}
 	go func() {
 		for ctx.Err() == nil {
-			_ = s.client.SubscribeEvents(ctx, labels, docs, stream.notify)
+			_ = s.client.SubscribeEvents(ctx, labels, docs, func(event core.Event) {
+				if event.Type == "snapshot" || event.Machine == machine && !strings.Contains(event.Terminal, "/") {
+					stream.notify(event)
+				}
+			})
 			if ctx.Err() != nil {
 				return
 			}

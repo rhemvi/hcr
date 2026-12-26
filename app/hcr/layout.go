@@ -19,6 +19,7 @@ const (
 var scopeNames = [...]string{"All", "Local", "Global"}
 
 type projectGroup struct {
+	machine       string
 	root          string
 	first, end    int
 	live, pending int
@@ -32,6 +33,9 @@ type cardBand struct {
 func (m *dashboard) setRows(rows []runner.Row) {
 	root := m.service.Root()
 	compare := func(a, b runner.Row) int {
+		if a.Machine != b.Machine {
+			return cmp.Compare(a.Machine, b.Machine)
+		}
 		if a.Root == b.Root {
 			return 0
 		}
@@ -60,7 +64,7 @@ func (m *dashboard) filter(switched bool) {
 	case localProject:
 		root := m.service.Root()
 		for i, row := range m.all {
-			if row.Root != root {
+			if row.Machine != "" || row.Root != root {
 				m.rows = m.all[:i]
 				break
 			}
@@ -77,8 +81,8 @@ func (m *dashboard) filter(switched bool) {
 	m.groups = m.groups[:0]
 	match := -1
 	for i, row := range m.rows {
-		if i == 0 || m.rows[i-1].Root != row.Root {
-			m.groups = append(m.groups, projectGroup{root: row.Root, first: i})
+		if i == 0 || m.rows[i-1].MachineID != row.MachineID || m.rows[i-1].Root != row.Root {
+			m.groups = append(m.groups, projectGroup{machine: row.Machine, root: row.Root, first: i})
 		}
 		group := &m.groups[len(m.groups)-1]
 		group.end = i + 1
@@ -87,7 +91,7 @@ func (m *dashboard) filter(switched bool) {
 		} else if row.Pending {
 			group.pending++
 		}
-		if row.Root != previous.Root || row.ID != previous.ID {
+		if row.MachineID != previous.MachineID || row.Root != previous.Root || row.ID != previous.ID {
 			continue
 		}
 		if match < 0 && row.Instance == previous.Instance {

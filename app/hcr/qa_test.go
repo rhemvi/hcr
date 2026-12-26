@@ -19,7 +19,7 @@ import (
 	"github.com/rhemvi/hcr/foundation/core"
 )
 
-func qaFile(t *testing.T, dir, name, text string) {
+func qaFile(t testing.TB, dir, name, text string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ type qaCore struct {
 	env    []string
 }
 
-func (q qaCore) hc(t *testing.T, args ...string) []byte {
+func (q qaCore) hc(t testing.TB, args ...string) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -100,10 +100,15 @@ func (q qaCore) hc(t *testing.T, args ...string) []byte {
 	return out
 }
 
-func (q qaCore) project(t *testing.T, tasks string) *runner.Service {
+func (q qaCore) project(t testing.TB, tasks string) *runner.Service {
 	t.Helper()
 	dir := t.TempDir()
 	qaFile(t, dir, "Taskfile.yml", "version: '3'\ntasks:\n"+tasks)
+	return q.inProject(t, dir)
+}
+
+func (q qaCore) inProject(t testing.TB, dir string) *runner.Service {
+	t.Helper()
 	o, err := parse([]string{"-d", dir}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +142,7 @@ func (q qaCore) cli(t *testing.T, s *runner.Service, args ...string) string {
 	return string(out)
 }
 
-func qaLaunch(t *testing.T, s *runner.Service, args ...string) string {
+func qaLaunch(t testing.TB, s *runner.Service, args ...string) string {
 	t.Helper()
 	term, err := s.Launch(t.Context(), args)
 	if err != nil {
@@ -168,24 +173,39 @@ func qaRow(t *testing.T, s *runner.Service, task, status string) runner.Row {
 	return row
 }
 
-func TestQAManaged(t *testing.T) {
-	if os.Getenv("HCR_LIVE_QA") != "1" {
-		t.Skip("run task go:qa for isolated Herdr Core tests")
-	}
+func startQACore(t testing.TB, binary string) qaCore {
+	t.Helper()
 	home := t.TempDir()
 	socket := filepath.Join(home, "qa.sock")
 	q := qaCore{
-		client: core.Client{Socket: socket}, binary: filepath.Join(home, "hcr"),
+		client: core.Client{Socket: socket}, binary: binary,
 		env: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HC_SOCKET=" + socket, "HC_SESSION=" + filepath.Base(home), "XDG_RUNTIME_DIR=" + home, "SHELL=/bin/sh"},
-	}
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", q.binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build HCR: %v: %s", err, out)
 	}
 	q.hc(t, "server", "start")
 	t.Cleanup(func() { q.hc(t, "server", "stop") })
 	if info, err := os.Stat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("missing private Core socket %s: %v", socket, err)
 	}
+	return q
+}
+
+func qaBinary(t testing.TB) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "hcr")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build HCR: %v: %s", err, out)
+	}
+	return binary
+}
+
+func TestQAManaged(t *testing.T) {
+	if os.Getenv("HCR_LIVE_QA") != "1" {
+		t.Skip("run task go:qa for isolated Herdr Core tests")
+	}
+	binary := qaBinary(t)
+	q := startQACore(t, binary)
+	t.Run("remote", q.remoteTasks)
+	t.Run("remote-attach", func(t *testing.T) { q.attachRoundTrip(t, q.machine(t, "mini")) })
 	t.Run("other-projects", q.otherProjects)
 	t.Run("parallel", q.parallel)
 	t.Run("failfast", q.failfast)

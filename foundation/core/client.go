@@ -57,22 +57,37 @@ func (e *RPCError) Error() string {
 	return message
 }
 
+type Machine struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+type Inventory struct {
+	Terminals []Terminal `json:"terminals"`
+	Machines  []Machine  `json:"machines"`
+}
+
+func (c Client) Machines(ctx context.Context) ([]Machine, error) {
+	result, err := call[Inventory](ctx, c, "machine.list", struct{}{}, queryTimeout)
+	return result.Machines, err
+}
+
 func (c Client) List(ctx context.Context, labels map[string]string) ([]Terminal, error) {
+	list, err := c.Inventory(ctx, labels)
+	return list.Terminals, err
+}
+
+func (c Client) Inventory(ctx context.Context, labels map[string]string) (Inventory, error) {
 	params := struct {
 		All    bool              `json:"all"`
 		Labels map[string]string `json:"labels"`
 	}{All: true, Labels: labels}
-	type result struct {
-		Terminals []Terminal `json:"terminals"`
+	list, err := call[Inventory](ctx, c, "terminal.list", params, queryTimeout)
+	if err == nil && list.Terminals == nil {
+		return Inventory{}, fmt.Errorf("terminal.list: missing terminals in result")
 	}
-	list, err := call[result](ctx, c, "terminal.list", params, queryTimeout)
-	if err != nil {
-		return nil, err
-	}
-	if list.Terminals == nil {
-		return nil, fmt.Errorf("terminal.list: missing terminals in result")
-	}
-	return list.Terminals, nil
+	return list, err
 }
 
 func (c Client) Run(ctx context.Context, params RunParams) (Terminal, error) {
@@ -138,9 +153,14 @@ func (c Client) Read(ctx context.Context, address string) (string, error) {
 }
 
 func (c Client) DocGet(ctx context.Context, name string, value any) (uint64, error) {
+	return c.DocGetOn(ctx, "", name, value)
+}
+
+func (c Client) DocGetOn(ctx context.Context, on, name string, value any) (uint64, error) {
 	params := struct {
+		On   string `json:"on,omitempty"`
 		Name string `json:"name"`
-	}{name}
+	}{on, name}
 	type result struct {
 		Version *uint64         `json:"version"`
 		Value   json.RawMessage `json:"value"`
@@ -159,11 +179,16 @@ func (c Client) DocGet(ctx context.Context, name string, value any) (uint64, err
 }
 
 func (c Client) DocSet(ctx context.Context, name string, version uint64, value any) (uint64, error) {
+	return c.DocSetOn(ctx, "", name, version, value)
+}
+
+func (c Client) DocSetOn(ctx context.Context, on, name string, version uint64, value any) (uint64, error) {
 	params := struct {
+		On      string `json:"on,omitempty"`
 		Name    string `json:"name"`
 		Version uint64 `json:"version"`
 		Value   any    `json:"value"`
-	}{name, version, value}
+	}{on, name, version, value}
 	type result struct {
 		Version *uint64 `json:"version"`
 	}

@@ -33,14 +33,14 @@ const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
   hcr TASK                Run in this terminal without Herdr Core
   hcr TASK --detach       Submit to Herdr Core, including readiness checks
   hcr run TASK            Run a task named like an HCR command
-  hcr ls                  Show active tasks across local projects
+  hcr ls                  Show active tasks on this and connected machines
   hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
   hcr kill TASK|ADDRESS   Stop an owned task
   hcr restart TASK        Restart a task in this project
   hcr down                Stop this project, including pending startup
-  hcr kill-all [--clean]  Confirm shutdown across all HCR projects, optionally clear history
+  hcr kill-all [--clean]  Confirm shutdown across local HCR projects, optionally clear history
   hcr clean-history [TASK | --all]
-                          Remove finished history for a task, this project or all projects
+                          Remove finished history for a task, this project or all local projects
 
 Flags:
 `
@@ -250,11 +250,11 @@ func lifecycle(ctx context.Context, s *runner.Service, o options, input *os.File
 		plan.Preview(out)
 		switch {
 		case plan.Empty():
-			fmt.Fprint(out, "Clear finished HCR history and logs across all projects? [y/N] ")
+			fmt.Fprint(out, "Clear finished HCR history and logs across all local projects? [y/N] ")
 		case o.clean:
-			fmt.Fprint(out, "Stop these HCR runs and clear history and logs across all projects? [y/N] ")
+			fmt.Fprint(out, "Stop these HCR runs and clear history and logs across all local projects? [y/N] ")
 		default:
-			fmt.Fprint(out, "Stop these HCR runs across all projects? [y/N] ")
+			fmt.Fprint(out, "Stop these HCR runs across all local projects? [y/N] ")
 		}
 		answer := bufio.NewScanner(input)
 		if !answer.Scan() {
