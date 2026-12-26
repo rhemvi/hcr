@@ -36,20 +36,27 @@ const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
   hcr ls                  Show active tasks on this and connected machines
   hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
   hcr kill TASK|ADDRESS   Stop an owned task
-  hcr restart TASK        Restart a task in this project
+  hcr restart TASK|ADDRESS
+                          Restart a local task or a selected remote task
   hcr down                Stop this project, including pending startup
   hcr kill-all [--clean]  Confirm shutdown across local HCR projects, optionally clear history
   hcr clean-history [TASK | --all]
                           Remove finished history for a task, this project or all local projects
 
+Remote tasks:
+  hcr --on HOST [-d DIR] TASK --detach   Submit on a connected machine
+  hcr restart --on HOST [-d DIR] TASK    Restart on that machine
+
 Flags:
 `
 
 type options struct {
-	inv    taskcli.Invocation
-	detach bool
-	all    bool
-	clean  bool
+	on      string
+	forward []string
+	inv     taskcli.Invocation
+	detach  bool
+	all     bool
+	clean   bool
 }
 
 func parse(argv []string, out io.Writer) (options, error) {
@@ -60,11 +67,21 @@ func parse(argv []string, out io.Writer) (options, error) {
 		ProgramName: "hcr", Stdout: out,
 		AddFlags: func(fs *pflag.FlagSet) {
 			flags = fs
+			fs.Func("on", "Run a managed task or restart on a connected Core `machine`", func(name string) error {
+				if o.on != "" || strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
+					return errors.New("specify one machine name")
+				}
+				o.on = name
+				return nil
+			})
 			fs.BoolVar(&o.detach, "detach", false, "Return after submitting the orchestration to Core")
 			fs.BoolVar(&o.all, "all", false, "Clean finished history across all projects (clean-history only)")
 			fs.BoolVar(&o.clean, "clean", false, "Clear finished history after shutdown (kill-all only)")
 		},
 	})
+	if err == nil && o.on != "" {
+		o.forward, err = remoteArgs(argv, flags)
+	}
 	if err == nil && o.inv.Help {
 		flags.Lookup("version").Usage = "Show HCR version and build information."
 	}
@@ -72,9 +89,15 @@ func parse(argv []string, out io.Writer) (options, error) {
 }
 
 func runCLI(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
+	if len(argv) > 0 && argv[0] == runner.RemoteProtocol {
+		return receiveRemote(ctx, argv[1:], binary)
+	}
 	o, err := parse(argv, os.Stdout)
 	if err != nil {
 		return err
+	}
+	if o.on != "" {
+		return o.submitRemote(ctx, connect, os.Stdout)
 	}
 	if o.inv.Version {
 		fmt.Println("hcr", version)
@@ -103,11 +126,8 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		return errors.New("usage: hcr TASK --detach")
 	}
 	action := ""
-	if !explicit && !in.Status && len(in.Args) > 0 {
-		switch in.Args[0] {
-		case "ls", "down", "kill-all", "attach", "kill", "restart", "clean-history":
-			action = in.Args[0]
-		}
+	if !explicit && !in.Status {
+		action = actionName(in.Args)
 	}
 	if o.all && action != "clean-history" {
 		return errors.New("--all is only valid with clean-history")

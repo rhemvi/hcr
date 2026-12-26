@@ -17,7 +17,12 @@ import (
 // Run the normal Core-to-Core protocol over a local pipe with an isolated home and socket.
 func (q qaCore) machine(t testing.TB, name string) qaCore {
 	t.Helper()
-	remote := startQACore(t, q.binary)
+	return q.machineWithPath(t, name, filepath.Dir(q.binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func (q qaCore) machineWithPath(t testing.TB, name, path string) qaCore {
+	t.Helper()
+	remote := startCoreWithPath(t, q.binary, path)
 	offline := filepath.Join(filepath.Dir(remote.client.Socket), "offline")
 	via := "test ! -e '" + strings.ReplaceAll(offline, "'", "'\\''") + "' && env -i"
 	for _, v := range remote.env {
@@ -91,12 +96,23 @@ func (q qaCore) remoteTasks(t *testing.T) {
 			t.Fatalf("expected three local commands and two active remote tasks: %v %+v", err, rows)
 		}
 		qaRow(t, local, "database", "Not started")
-		if local.Start(t.Context(), mini) == nil || local.Restart(t.Context(), mini) == nil {
+		if local.Start(t.Context(), mini) == nil {
 			t.Fatal("remote launch accepted")
 		}
 		q.wait(t, qaLaunch(t, local, "migrate"), true)
 		qaTrace(t, local.Root(), "started", "started", "started")
 		here := qaRow(t, local, "database", "Ready")
+		dashboard := newDashboard(local, q.client.Socket)
+		defer dashboard.cancel()
+		loadRows(dashboard)
+		dashboard.key("shift+tab")
+		if len(dashboard.rows) != 2 || !dashboard.rows[0].SameRun(mini) || !dashboard.rows[1].SameRun(work) {
+			t.Fatalf("Remote should show both remote databases: %+v", dashboard.rows)
+		}
+		dashboard.key("shift+tab")
+		if len(dashboard.rows) != 1 || !dashboard.rows[0].SameRun(here) {
+			t.Fatalf("This PC should show only the local database: %+v", dashboard.rows)
+		}
 		for _, r := range []runner.Row{mini, work, here} {
 			if !strings.Contains(q.cli(t, local, "ls"), r.Address) {
 				t.Fatalf("missing %s", r.Address)
@@ -106,6 +122,24 @@ func (q qaCore) remoteTasks(t *testing.T) {
 				t.Fatalf("incorrect step routing: %+v", steps)
 			}
 		}
+		q.cli(t, local, "restart", "database")
+		restarted := machineRow(t, local, "", "database", "Ready")
+		if restarted.SameRun(here) || !machineRow(t, local, "mini", "database", "Ready").SameRun(mini) ||
+			!machineRow(t, local, "work", "database", "Ready").SameRun(work) {
+			t.Fatal("local restart did not isolate the local run")
+		}
+		reassigned := mini
+		reassigned.MachineID = work.MachineID
+		if err := local.Restart(t.Context(), reassigned); err == nil {
+			t.Fatal("restart accepted a mismatched Core ID")
+		}
+		q.cli(t, local, "restart", mini.Address)
+		replacement := machineRow(t, local, "mini", "database", "Ready")
+		if replacement.SameRun(mini) || !machineRow(t, local, "", "database", "Ready").SameRun(restarted) ||
+			!machineRow(t, local, "work", "database", "Ready").SameRun(work) {
+			t.Fatal("remote restart did not isolate the selected run")
+		}
+		mini = replacement
 		plan, err := local.Plan(t.Context(), true)
 		if err != nil {
 			t.Fatal(err)
@@ -254,6 +288,10 @@ func (q qaCore) remoteTasks(t *testing.T) {
 		a.hc(t, "server", "restart")
 		q.waitMachine(t, "mini", "unreachable")
 		await(false)
+		out := q.remoteCommand(t, local.Root(), false, "--on", "mini", "-d", left.Root(), "db", "--detach")
+		if !strings.Contains(out, "unreachable") {
+			t.Fatalf("unexpected offline response: %q", out)
+		}
 		if err := os.Remove(filepath.Join(dir, "offline")); err != nil {
 			t.Fatal(err)
 		}
@@ -266,6 +304,9 @@ func (q qaCore) remoteTasks(t *testing.T) {
 		}
 		if err := local.Stop(t.Context(), before); err == nil {
 			t.Fatal("stale alias allowed to stop a task")
+		}
+		if err := local.Restart(t.Context(), before); err == nil {
+			t.Fatal("stale alias allowed to restart a task")
 		}
 		qaRow(t, left, "db", "Running")
 	})

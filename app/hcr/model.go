@@ -410,7 +410,8 @@ func (m *dashboard) key(key string) tea.Cmd {
 }
 
 func (m *dashboard) localActions() bool {
-	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].machine == "" && m.groups[0].root == m.service.Root()
+	return (m.scope == allProjects || m.scope == localProject) && len(m.groups) > 0 &&
+		m.groups[0].machine == "" && m.groups[0].root == m.service.Root()
 }
 
 func (m *dashboard) action(key string) tea.Cmd {
@@ -437,7 +438,7 @@ func (m *dashboard) action(key string) tea.Cmd {
 		action, status = service.Stop, "Stopping"
 	case key == "s" && row.Local:
 		action, status = service.Start, "Starting"
-	case key == "R" && row.Local:
+	case key == "R" && row.CanRestart():
 		action, status = service.Restart, "Starting"
 	default:
 		return nil

@@ -151,7 +151,7 @@ func qaLaunch(t testing.TB, s *runner.Service, args ...string) string {
 	return term.Address
 }
 
-func (q qaCore) wait(t *testing.T, address string, success bool) {
+func (q qaCore) wait(t testing.TB, address string, success bool) {
 	t.Helper()
 	out := q.hc(t, "wait", address, "--timeout", "10", "--json")
 	var result struct {
@@ -175,11 +175,16 @@ func qaRow(t *testing.T, s *runner.Service, task, status string) runner.Row {
 
 func startQACore(t testing.TB, binary string) qaCore {
 	t.Helper()
+	return startCoreWithPath(t, binary, filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func startCoreWithPath(t testing.TB, binary, path string) qaCore {
+	t.Helper()
 	home := t.TempDir()
 	socket := filepath.Join(home, "qa.sock")
 	q := qaCore{
 		client: core.Client{Socket: socket}, binary: binary,
-		env: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HC_SOCKET=" + socket, "HC_SESSION=" + filepath.Base(home), "XDG_RUNTIME_DIR=" + home, "SHELL=/bin/sh"},
+		env: []string{"HOME=" + home, "PATH=" + path, "HC_SOCKET=" + socket, "HC_SESSION=" + filepath.Base(home), "XDG_RUNTIME_DIR=" + home, "SHELL=/bin/sh"},
 	}
 	q.hc(t, "server", "start")
 	t.Cleanup(func() { q.hc(t, "server", "stop") })
@@ -204,6 +209,7 @@ func TestQAManaged(t *testing.T) {
 	}
 	binary := qaBinary(t)
 	q := startQACore(t, binary)
+	t.Run("execution", q.remoteExecution)
 	t.Run("remote", q.remoteTasks)
 	t.Run("remote-attach", func(t *testing.T) { q.attachRoundTrip(t, q.machine(t, "mini")) })
 	t.Run("other-projects", q.otherProjects)

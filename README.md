@@ -84,20 +84,35 @@ hcr attach t7   # Replace t7 with a live terminal address from hcr ls
 hcr kill t7
 ```
 
-## Watch tasks on another machine
+## Run and watch tasks on another machine
 
-HCR uses the machines registered with your local Herdr Core session, including machines added through Herdr Desktop. To add an SSH host yourself, run `hc machine add mac-mini --name mini`. Check the connection with `hc machine ls`.
+HCR uses machines registered with your local Herdr Core session, including machines added through Herdr Desktop. To add an SSH host yourself, run `hc machine add mac-mini --name mini`. Check the connection with `hc machine ls`.
 
-Start a managed task **on the other machine** with `hcr serve --detach`. Open `hcr` locally. **All** and **Global** show remote tasks grouped by machine and project while they run, start or wait for dependencies. The group disappears when its last active task finishes. HCR does not scan remote Taskfiles or show idle projects.
+Install a version of HCR that supports remote execution on both machines. Make sure `hcr` is on the remote Core server’s `PATH`. The project and its dependencies must already be on the remote machine.
 
-Use `Enter` for live output, `a` to interact and `Ctrl+]` to return to the dashboard. Use `s` to stop the selected task or cancel a waiting run. From the CLI, use the full address shown by `hcr ls`.
+```sh
+hcr --on mini -d /srv/api serve --detach
+hcr --on mini -d /srv/api migrate --detach
+hcr restart --on mini -d /srv/api serve
+hcr ls
+```
+
+Core uses `machine.exec` to invoke remote HCR with the supplied arguments. The remote HCR submits the run to its own Core session. It reads the remote Taskfile, uses the remote environment and reuses ready dependencies on that machine. Use an absolute remote path or a path relative to the remote home directory. Omitting `-d` selects that home directory. HCR does not copy files, install software or forward your local environment.
+
+`--on` requires `--detach` for launches. A successful submission means Core accepted the run. The job can still fail later. If submission times out or the connection drops, check `hcr ls` before retrying.
+
+Open `hcr` locally. **All** and **Remote** show remote tasks grouped by machine and project while they run, start or wait for dependencies, including tasks launched directly on that machine. HCR does not scan remote projects. Groups disappear when their last active task finishes or the machine disconnects.
+
+Press `Enter` for live output, `a` to interact and `Ctrl+]` to return to the dashboard. Use `s` to stop a task or cancel a waiting run. Press `R` to restart a primary task from its project’s default Taskfile. Restart uses the task name and current defaults. It does not replay the original arguments. From the CLI, use the active task address shown by `hcr ls`.
 
 ```sh
 hcr attach mini/t7
-hcr kill mini/t7
+hcr restart mini/t7
+hcr ls                    # Find the new address after a restart
+hcr kill mini/t12
 ```
 
-Starting, restarting, dependency reuse, project shutdown, `kill-all` and history cleanup stay local. If a machine disconnects, its tasks leave the view until Core reconnects. A dropped connection does not tell you whether the remote command finished.
+Foreground execution, project shutdown, `kill-all` and history cleanup stay local.
 
 ## Dashboard
 
@@ -105,26 +120,29 @@ Task cards update when Core reports a terminal or task progress change, includin
 
 Use `Tab` and `Shift+Tab` to switch views:
 
-- **All** shows the current project first, followed by only running and pending tasks from other projects. Open a task’s own project to see finished dependencies and their logs.
-- **Local** shows the current project’s tasks, including idle and finished tasks.
-- **Global** shows running and pending tasks across the Core session, including the current project. You don’t need a Taskfile in the current directory.
+- **All** shows the current project first, followed by active tasks from other projects on this PC and connected machines.
+- **Project** shows the current project’s tasks, including idle and finished tasks.
+- **This PC** shows running and pending tasks across all projects on this computer.
+- **Remote** shows running and pending tasks on connected machines, grouped by machine and project.
+
+You can use **This PC** and **Remote** from any directory, even without a Taskfile.
 
 | Key | Action |
 | --- | --- |
 | Arrow keys or `h` `j` `k` `l` | Select a task. The footer shows its name, directory and description. |
 | `s` | Start a local task or stop the selected running or pending task. |
-| `R` | Restart a local task. |
+| `R` | Restart a local task or an active remote primary task. |
 | `Enter` / `Esc` | Open the selected task’s logs / return to the cards. |
 | `↑` `↓` or `k` `j` | Scroll logs. Scrolling up pauses the view, not the process. |
 | `g` / `G` | Jump to the top / resume following live output. |
 | `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
-| `d` | Review and confirm stopping the current project in All or Local. |
+| `d` | Review and confirm stopping the current project in All or Project. |
 | `c` | Clear the selected task’s finished history from its card or logs. |
-| `C` | Confirm clearing the current project’s finished history in All or Local. |
+| `C` | Confirm clearing the current project’s finished history in All or Project. |
 | `?` | Show keyboard shortcuts from cards or logs. Scroll with ↑/↓ and close with `Esc` or `?`. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
 
-**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in Global. To preview and confirm a shutdown across all local projects, use `hcr kill-all`.
+**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in This PC and Remote. To preview and confirm a shutdown across all local projects, use `hcr kill-all`.
 
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 

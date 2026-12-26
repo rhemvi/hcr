@@ -32,11 +32,25 @@ func TestRemoteScopesAndSelection(t *testing.T) {
 		t.Fatal(m.View().Content)
 	}
 	m.key("tab")
-	if !slices.Equal(m.rows, []runner.Row{api, mini, work}) {
-		t.Fatal(m.rows)
+	if !slices.Equal(m.rows, []runner.Row{api}) || strings.Contains(m.View().Content, "offline") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	view = ansi.Strip(m.View().Content)
+	if !slices.Equal(m.rows, []runner.Row{mini, work}) || !strings.Contains(view, "offline unreachable") || !strings.Contains(view, "2 live") {
+		t.Fatal(view)
 	}
 	m.key("down")
-	if m.rows[m.selected] != mini || m.key("R") != nil || m.key("c") != nil || m.key("d") != nil {
+	m.key("tab")
+	if m.rows[m.selected] != work {
+		t.Fatal("lost remote selection in All")
+	}
+	m.key("shift+tab")
+	if m.rows[m.selected] != work {
+		t.Fatal("lost selection returning to Remote")
+	}
+	m.key("up")
+	if m.rows[m.selected] != mini || m.key("c") != nil || m.key("d") != nil {
 		t.Fatal(m.View().Content)
 	}
 	m.Update(m.key("enter")())
@@ -61,5 +75,74 @@ func TestRemoteScopesAndSelection(t *testing.T) {
 	m.key("s")()
 	if !slices.Equal(service.requests, []request{{"stop", mini}}) {
 		t.Fatal(service.requests)
+	}
+}
+
+func TestRemoteRestartSelection(t *testing.T) {
+	row := runner.Row{Machine: "mini", MachineID: "one", ID: "api", Root: root, Address: "mini/t2", Live: true}
+	service := &tasks{rows: []runner.Row{row}}
+	m := setup(service)
+	defer m.cancel()
+	m.key("shift+tab")
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if !strings.Contains(ansi.Strip(m.View().Content), "R restart") {
+		t.Fatal(m.View().Content)
+	}
+	cmd := m.key("R")
+	if cmd == nil || len(service.requests) != 0 {
+		t.Fatal("expected asynchronous restart")
+	}
+	cmd()
+	if !slices.Equal(service.requests, []request{{"restart", row}}) {
+		t.Fatal(service.requests)
+	}
+	row.Instance = "parallel"
+	if row.CanRestart() {
+		t.Fatal("secondary instance allowed to restart primary")
+	}
+	row.Instance = ""
+	row.Live = false
+	if row.CanRestart() {
+		t.Fatal("inactive remote task allowed")
+	}
+}
+
+func TestRemotePendingAndRefresh(t *testing.T) {
+	waiting := runner.Row{Machine: "mini", MachineID: "one", Root: "/remote", ID: "deploy", Pending: true, Status: "Waiting"}
+	service := &tasks{rows: []runner.Row{api, elsewhere, waiting}}
+	m := setup(service)
+	defer m.cancel()
+	m.key("shift+tab")
+	if !slices.Equal(m.rows, []runner.Row{waiting}) || !strings.Contains(m.View().Content, "1 pending") || strings.Contains(m.View().Content, root) {
+		t.Fatal(m.View().Content)
+	}
+	for _, key := range []string{"d", "C"} {
+		if m.key(key) != nil || m.confirm != "" {
+			t.Fatalf("Remote accepted %s", key)
+		}
+	}
+	service.rows = []runner.Row{api, elsewhere}
+	m.Update(m.key("r")())
+	if len(m.rows) != 0 || len(m.groups) != 0 || m.key("s") != nil || !strings.Contains(m.View().Content, "on remote machines") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("shift+tab")
+	if !slices.Equal(m.rows, []runner.Row{api, elsewhere}) {
+		t.Fatal(m.rows)
+	}
+}
+
+func TestDashboardTabsFit(t *testing.T) {
+	m := setup(&tasks{})
+	defer m.cancel()
+	for _, name := range []string{"All", "Project", "This PC", "Remote"} {
+		for _, width := range []int{20, 30, 31, 44, 45, 80} {
+			m.Update(tea.WindowSizeMsg{Width: width, Height: 16})
+			line := ansi.Strip(m.tabs())
+			if ansi.StringWidth(line) > width || !strings.Contains(line, name) || width >= 31 && !strings.Contains(line, "["+name+"]") {
+				t.Fatalf("tab %s at width %d: %q", name, width, line)
+			}
+		}
+		m.key("tab")
 	}
 }

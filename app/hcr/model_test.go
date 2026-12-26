@@ -208,12 +208,12 @@ func TestProjectViewsAndScopedActions(t *testing.T) {
 	check("[All]", "Current project · demo", "Other projects · elsewhere", "payments", "1 pending", "2 live", "d stop local project")
 	m.key("l")
 	m.key("tab")
-	check("[Local]", "web", "1 live")
+	check("[Project]", "web", "1 live")
 	if m.rows[m.selected] != api || strings.Contains(m.View().Content, "elsewhere") {
 		t.Fatal(m.View().Content)
 	}
 	m.key("tab")
-	check("[Global]", "2 live", "1 pending")
+	check("[This PC]", "2 live", "1 pending")
 	if !slices.Equal(m.rows, []runner.Row{api, elsewhere, waiting}) || m.key("d") != nil || strings.Contains(m.View().Content, "stop local project") {
 		t.Fatal(m.View().Content)
 	}
@@ -224,17 +224,22 @@ func TestProjectViewsAndScopedActions(t *testing.T) {
 		t.Fatal(m.View().Content)
 	}
 	m.key("tab")
+	check("[Remote]", "No running or pending tasks on remote machines.")
+	m.key("tab")
 	check("[All]", "web")
-	if m.rows[m.selected] != elsewhere {
-		t.Fatal("lost selected project on switch")
-	}
 	m.key("shift+tab")
+	check("[Remote]")
+	m.key("shift+tab")
+	m.key("down")
+	if m.rows[m.selected] != elsewhere {
+		t.Fatal(m.View().Content)
+	}
 	m.Update(m.key("enter")())
 	m.key("tab")
 	check("logs for t5")
 	s.rows = []runner.Row{web, waiting}
 	m.Update(m.key("r")())
-	check("[Global]", "worker")
+	check("[This PC]", "worker")
 	if m.showOutput || strings.Contains(m.View().Content, "logs for t5") {
 		t.Fatal(m.View().Content)
 	}
@@ -253,11 +258,15 @@ func TestUpToDateTaskAcrossViews(t *testing.T) {
 	}
 	m.key("tab")
 	if !slices.Equal(m.rows, []runner.Row{local}) {
-		t.Fatalf("unexpected Local cards: %+v", m.rows)
+		t.Fatalf("unexpected Project cards: %+v", m.rows)
 	}
 	m.key("tab")
 	if !slices.Equal(m.rows, []runner.Row{elsewhere}) {
-		t.Fatalf("unexpected Global cards: %+v", m.rows)
+		t.Fatalf("unexpected This PC cards: %+v", m.rows)
+	}
+	m.key("tab")
+	if len(m.rows) != 0 {
+		t.Fatalf("unexpected Remote cards: %+v", m.rows)
 	}
 	m.key("tab")
 	s.rows = []runner.Row{local}
@@ -289,6 +298,10 @@ func TestEmptyProjectSwitchAndGroupScrolling(t *testing.T) {
 	s.rows = []runner.Row{web}
 	m.Update(m.key("r")())
 	if !strings.Contains(m.View().Content, "No running or pending") {
+		t.Fatal(m.View().Content)
+	}
+	m.key("tab")
+	if len(m.rows) != 0 || !strings.Contains(m.View().Content, "on remote machines") {
 		t.Fatal(m.View().Content)
 	}
 	m.key("tab")
@@ -563,9 +576,11 @@ func TestCleanHistoryResetsLogsAndScopesProjectShortcut(t *testing.T) {
 	if !slices.Equal(s.requests, want) {
 		t.Fatal(s.requests)
 	}
-	m.key("shift+tab")
-	if m.key("C") != nil {
-		t.Fatal("Global allowed project cleanup")
+	for _, name := range []string{"Remote", "This PC"} {
+		m.key("shift+tab")
+		if m.key("C") != nil || m.confirm != "" {
+			t.Fatalf("%s allowed project cleanup", name)
+		}
 	}
 }
 
