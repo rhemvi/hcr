@@ -38,7 +38,7 @@ func remoteArgs(argv []string, flags *pflag.FlagSet) ([]string, error) {
 func actionName(args []string) string {
 	if len(args) > 0 {
 		switch args[0] {
-		case "ls", "down", "kill-all", "attach", "kill", "restart", "clean-history":
+		case "connect", "ls", "down", "kill-all", "attach", "kill", "restart", "clean-history":
 			return args[0]
 		}
 	}

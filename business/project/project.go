@@ -127,10 +127,48 @@ func (p *Project) Discover() error {
 	if err := e.Setup(); err != nil {
 		return err
 	}
+	p.loadDefinitions(e)
+	return nil
+}
+
+// FromHome loads local definitions without running commands or downloading includes.
+func FromHome(ctx context.Context, directory string) (Project, error) {
+	if !filepath.IsLocal(directory) {
+		return Project{}, errors.New("expected a home-relative project directory")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Project{}, err
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return Project{}, err
+	}
+	p, err := Current(taskcli.Invocation{Dir: filepath.Join(home, directory)})
+	if err != nil {
+		return Project{}, err
+	}
+	relative, err := filepath.Rel(home, p.Root)
+	if err != nil || !filepath.IsLocal(relative) {
+		return Project{}, errors.New("project directory is outside the home directory")
+	}
+	for _, name := range taskfile.DefaultTaskfiles {
+		if info, err := os.Stat(filepath.Join(p.Root, name)); err == nil && info.Mode().IsRegular() {
+			e := p.Invocation.Executor(taskcli.Options{Stdout: io.Discard, Stderr: io.Discard})
+			if err := e.SetupLocal(ctx); err != nil {
+				return Project{}, err
+			}
+			p.loadDefinitions(e)
+			return p, nil
+		}
+	}
+	return Project{}, errors.New("no Taskfile in this directory")
+}
+
+func (p *Project) loadDefinitions(e *task.Executor) {
 	for name, t := range e.Taskfile.Tasks.All(nil) {
 		if !t.Internal {
 			p.Tasks = append(p.Tasks, Definition{Name: name, Description: t.Desc})
 		}
 	}
-	return nil
 }

@@ -88,3 +88,38 @@ tasks:
 		t.Fatal(c.commands)
 	}
 }
+
+func TestFromHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "frontend")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(home, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Taskfile.yml"), []byte(`version: '3'
+vars:
+  TRAP:
+    sh: touch unexpected
+tasks:
+  build:
+    desc: Build
+    cmds: ["echo {{.TRAP}}"]
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", dir, "../escape", "outside", "missing", "."} {
+		if _, err := FromHome(t.Context(), path); err == nil {
+			t.Errorf("accepted %q", path)
+		}
+	}
+	p, err := FromHome(t.Context(), "frontend")
+	if err != nil || len(p.Tasks) != 1 || p.Tasks[0].Name != "build" {
+		t.Fatalf("project: %+v %v", p, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unexpected")); !os.IsNotExist(err) {
+		t.Fatal("shell expression executed")
+	}
+}

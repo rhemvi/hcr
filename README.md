@@ -84,6 +84,12 @@ hcr attach t7   # Replace t7 with a live terminal address from hcr ls
 hcr kill t7
 ```
 
+## Monitor tasks from Android
+
+[HCR Remote](android/README.md) connects over SSH and shows active tasks on the selected computer. Enter a home-relative directory such as `projects/frontend` to see the project's Taskfile tasks and their status. The Android app creates an SSH key on the phone and shows the public key for pairing.
+
+`hcr connect` serves read-only JSON-RPC requests over standard input and output. It supports `task.list` and `task.subscribe` with live snapshot updates. See the [setup and protocol guide](android/README.md#stdio-protocol). Use `hcr run connect` for a Taskfile task named `connect`.
+
 ## Run and watch tasks on another machine
 
 HCR uses machines registered with your local Herdr Core session, including machines added through Herdr Desktop. To add an SSH host yourself, run `hc machine add mac-mini --name mini`. Check the connection with `hc machine ls`.

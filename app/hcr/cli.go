@@ -33,6 +33,7 @@ const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
   hcr TASK                Run in this terminal without Herdr Core
   hcr TASK --detach       Submit to Herdr Core, including readiness checks
   hcr run TASK            Run a task named like an HCR command
+  hcr connect             Serve read-only task snapshots over standard input and output
   hcr ls                  Show active tasks on this and connected machines
   hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
   hcr kill TASK|ADDRESS   Stop an owned task
@@ -136,6 +137,15 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		return errors.New("--clean is only valid with kill-all")
 	}
 	switch action {
+	case "connect":
+		if len(argv) != 1 {
+			return errors.New("usage: hcr connect")
+		}
+		client, err := connect()
+		if err != nil {
+			return err
+		}
+		return serveTasks(ctx, client, os.Stdin, os.Stdout)
 	case "clean-history":
 		invalidScope := len(in.Args) > 2 || len(in.Args) == 2 && (o.all || in.Args[1] == "")
 		if invalidScope || o.detach || in.Watch || len(in.Extra) != 0 {

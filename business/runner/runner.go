@@ -461,3 +461,19 @@ func (s *Service) Attach(ctx context.Context, row Row, in *os.File, out io.Write
 	}
 	return s.client.Attach(ctx, row.route(row.Address), in, out)
 }
+
+// LocalTasks lists active tasks on this host or the selected project's tasks with their latest state.
+func (s *Service) LocalTasks(ctx context.Context) ([]Row, error) {
+	records, err := s.records(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if root := s.Root(); root != "" {
+		records = slices.DeleteFunc(records, func(t core.Terminal) bool { return t.Labels[rootLabel] != root })
+	}
+	rows, err := s.localRows(ctx, records)
+	if s.Root() == "" {
+		rows = slices.DeleteFunc(rows, func(r Row) bool { return !r.Live && !r.Pending })
+	}
+	return rows, err
+}
