@@ -17,7 +17,7 @@ func TestRemoteScopesAndSelection(t *testing.T) {
 	m := setup(service)
 	defer m.cancel()
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
-	m.remoteIssue = "offline unreachable"
+	m.setMachines([]runner.MachineStatus{{Name: "offline", State: "unreachable"}})
 	view := ansi.Strip(m.View().Content)
 	for _, want := range []string{"mini · demo", "work · demo", "mini/t2", "work/t2", "offline unreachable"} {
 		if !strings.Contains(view, want) {
@@ -37,7 +37,7 @@ func TestRemoteScopesAndSelection(t *testing.T) {
 	}
 	m.key("tab")
 	view = ansi.Strip(m.View().Content)
-	if !slices.Equal(m.rows, []runner.Row{mini, work}) || !strings.Contains(view, "offline unreachable") || !strings.Contains(view, "2 live") {
+	if !slices.Equal(m.rows, []runner.Row{mini, work}) || !strings.Contains(view, "offline") || !strings.Contains(view, "unreachable") || !strings.Contains(view, "2 live") {
 		t.Fatal(view)
 	}
 	m.key("down")
@@ -75,6 +75,59 @@ func TestRemoteScopesAndSelection(t *testing.T) {
 	m.key("s")()
 	if !slices.Equal(service.requests, []request{{"stop", mini}}) {
 		t.Fatal(service.requests)
+	}
+}
+
+func TestRemoteMachinePaging(t *testing.T) {
+	service := &tasks{machines: []runner.MachineStatus{
+		{Name: "idle", State: "connected"},
+		{Name: "busy", State: "connected", Live: 2, Pending: 1},
+		{Name: "desktop", State: "unreachable"},
+		{Name: "work", State: "unreachable"},
+		{Name: "mini", State: "connected"},
+		{Name: "last", State: "connected", Partial: true},
+	}}
+	m := setup(service)
+	defer m.cancel()
+	view := func() string { return ansi.Strip(m.View().Content) }
+	if !strings.Contains(view(), "3 remotes unavailable") {
+		t.Fatal(view())
+	}
+	m.key("shift+tab")
+	for _, text := range []string{"4 of 6 connected", "Idle", "2 running · 1 pending", "1–5/6", "desktop"} {
+		if !strings.Contains(view(), text) {
+			t.Fatalf("missing %q: %s", text, view())
+		}
+	}
+	if strings.Contains(view(), "last") {
+		t.Fatal(view())
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if !strings.Contains(view(), "last") || !strings.Contains(view(), "progress unavailable") {
+		t.Fatal(view())
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if !strings.Contains(view(), "idle") {
+		t.Fatal(view())
+	}
+	service.rows = []runner.Row{{Machine: "busy", MachineID: "one", ID: "deploy", Live: true, Root: root}}
+	m.Update(m.key("r")())
+	m.Update(tea.WindowSizeMsg{Width: 32, Height: 15})
+	for range 10 {
+		m.key("pgdown")
+	}
+	if !strings.Contains(view(), "last") || !strings.Contains(view(), "deploy") || !strings.Contains(view(), "┏") {
+		t.Fatal(view())
+	}
+	for _, line := range strings.Split(view(), "\n") {
+		if ansi.StringWidth(line) > m.width {
+			t.Fatal(line)
+		}
+	}
+	service.machines = service.machines[:1]
+	m.Update(m.key("r")())
+	if !strings.Contains(view(), "idle") || strings.Contains(view(), "last") {
+		t.Fatal(view())
 	}
 }
 

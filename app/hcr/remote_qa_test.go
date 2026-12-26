@@ -58,7 +58,7 @@ func machineRow(t testing.TB, s *runner.Service, machine, task, status string) r
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
-		rows, issue, err := s.Overview(t.Context())
+		rows, machines, err := s.Overview(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,7 @@ func machineRow(t testing.TB, s *runner.Service, machine, task, status string) r
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("wanted %s %s %s: %s %+v", machine, task, status, issue, rows)
+			t.Fatalf("wanted %s %s %s: %+v %+v", machine, task, status, machines, rows)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -260,7 +260,7 @@ func (q qaCore) remoteTasks(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatalf("machine not reconciled, online=%v", online)
 				case <-changes:
-					rows, issue, err := local.Overview(ctx)
+					rows, machines, err := local.Overview(ctx)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -273,10 +273,12 @@ func (q qaCore) remoteTasks(t *testing.T) {
 					if !found[""].Live || !found["work"].Live {
 						t.Fatalf("disconnected healthy machines: %+v", rows)
 					}
-					if online && found["mini"].SameRun(before) && issue == "" {
+					if online && found["mini"].SameRun(before) && !slices.ContainsFunc(machines, func(m runner.MachineStatus) bool { return !m.Available() }) {
 						return
 					}
-					if !online && !found["mini"].Live && strings.Contains(issue, "mini") {
+					if !online && !found["mini"].Live && slices.ContainsFunc(machines, func(m runner.MachineStatus) bool {
+						return m.Name == "mini" && m.State == "unreachable"
+					}) {
 						return
 					}
 				}
@@ -333,9 +335,9 @@ func BenchmarkCoreOverview(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				rows, issue, err := local.Overview(b.Context())
-				if err != nil || issue != "" || len(rows) != count {
-					b.Fatalf("got %d tasks: %s %v", len(rows), issue, err)
+				rows, machines, err := local.Overview(b.Context())
+				if err != nil || slices.ContainsFunc(machines, func(m runner.MachineStatus) bool { return !m.Available() }) || len(rows) != count {
+					b.Fatalf("got %d tasks: %+v %v", len(rows), machines, err)
 				}
 			}
 		})

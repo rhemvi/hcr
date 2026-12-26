@@ -31,6 +31,7 @@ type request struct {
 
 type tasks struct {
 	commands, rows              []runner.Row
+	machines                    []runner.MachineStatus
 	listErr, actionErr          error
 	listCtx, readCtx, actionCtx context.Context
 	requests                    []request
@@ -48,9 +49,9 @@ func (s *tasks) Watch(ctx context.Context, refresh func()) error {
 	return ctx.Err()
 }
 
-func (s *tasks) Overview(ctx context.Context) ([]runner.Row, string, error) {
+func (s *tasks) Overview(ctx context.Context) ([]runner.Row, []runner.MachineStatus, error) {
 	s.listCtx = ctx
-	return slices.Clone(s.rows), "", s.listErr
+	return slices.Clone(s.rows), s.machines, s.listErr
 }
 
 func (s *tasks) ReadHistory(ctx context.Context, row runner.Row, previous []runner.Step) ([]runner.Step, int) {

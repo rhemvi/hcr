@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -100,9 +99,11 @@ func TestPartialRemoteInventory(t *testing.T) {
 	service := New(project.Project{Root: root}, core.Client{Socket: socket}, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	rows, issue, err := service.Overview(ctx)
-	if err != nil || len(rows) != 3 || rows[0].Address != "t1" || rows[1].Address != "mini/t1" || !rows[2].Pending || !strings.Contains(issue, "offline unreachable") || !strings.Contains(issue, "mini progress unavailable") {
-		t.Fatalf("partial results: %+v, %q, %v", rows, issue, err)
+	rows, machines, err := service.Overview(ctx)
+	if err != nil || len(rows) != 3 || rows[0].Address != "t1" || rows[1].Address != "mini/t1" || !rows[2].Pending ||
+		len(machines) != 2 || machines[0].Name != "mini" || !machines[0].Partial || machines[0].Pending != 1 ||
+		machines[1].Name != "offline" || machines[1].State != "unreachable" {
+		t.Fatalf("partial results: %+v, %+v, %v", rows, machines, err)
 	}
 	if got := service.Read(ctx, rows[2], nil); len(got) != 1 || got[0].Address != "" || got[0].Problem == "" {
 		t.Fatalf("foreign step accepted: %+v", got)

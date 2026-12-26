@@ -77,14 +77,24 @@ type remoteList struct {
 	machine core.Machine
 	records []core.Terminal
 	rows    []Row
-	issue   string
+	partial bool
+}
+
+type MachineStatus struct {
+	Name, State   string
+	Live, Pending int
+	Partial       bool
+}
+
+func (m MachineStatus) Available() bool {
+	return m.State == "connected" && !m.Partial
 }
 
 // Group by machine before resolving document-local addresses, runs and service reuse.
-func (s *Service) Overview(ctx context.Context) ([]Row, string, error) {
+func (s *Service) Overview(ctx context.Context) ([]Row, []MachineStatus, error) {
 	list, err := s.client.Inventory(ctx, map[string]string{managedLabel: "1"})
 	if err != nil {
-		return nil, "", fmt.Errorf("list HCR terminals on %s: %w; check hc server start", s.client.Socket, err)
+		return nil, nil, fmt.Errorf("list HCR terminals on %s: %w; check hc server start", s.client.Socket, err)
 	}
 	if len(list.Machines) == 0 {
 		s.machines.Store(nil)
@@ -93,9 +103,7 @@ func (s *Service) Overview(ctx context.Context) ([]Row, string, error) {
 	byName := make(map[string]*remoteList, len(remotes))
 	for i, m := range list.Machines {
 		remotes[i].machine = m
-		if m.State != "connected" {
-			remotes[i].issue = m.Name + " " + m.State
-		} else if m.ID != "" && m.Name != "" && !strings.Contains(m.ID, "/") {
+		if m.State == "connected" && m.ID != "" && m.Name != "" && !strings.Contains(m.ID, "/") {
 			byName[m.Name] = &remotes[i]
 		}
 	}
@@ -113,7 +121,7 @@ func (s *Service) Overview(ctx context.Context) ([]Row, string, error) {
 	}
 	rows, err := s.localRows(ctx, local)
 	if err != nil || len(remotes) == 0 {
-		return rows, "", err
+		return rows, nil, err
 	}
 	remoteCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -128,9 +136,7 @@ func (s *Service) Overview(ctx context.Context) ([]Row, string, error) {
 			history := newHistory()
 			view := taskList{client: s.client, on: remote.machine.ID, history: &history}
 			result, err := view.rows(remoteCtx, remote.records)
-			if err != nil {
-				remote.issue = remote.machine.Name + " progress unavailable"
-			}
+			remote.partial = err != nil
 			for i := range result {
 				result[i].qualify(remote.machine)
 			}
@@ -139,15 +145,21 @@ func (s *Service) Overview(ctx context.Context) ([]Row, string, error) {
 		})
 	}
 	retry := group.Wait() != nil
-	var issues []string
-	for _, remote := range remotes {
+	machines := make([]MachineStatus, len(remotes))
+	for i, remote := range remotes {
 		rows = append(rows, remote.rows...)
-		if remote.issue != "" {
-			issues = append(issues, remote.issue)
+		status := MachineStatus{Name: remote.machine.Name, State: remote.machine.State, Partial: remote.partial}
+		for _, row := range remote.rows {
+			if row.Live {
+				status.Live++
+			} else if row.Pending {
+				status.Pending++
+			}
 		}
+		machines[i] = status
 	}
 	s.machines.Store(&machineState{machines: list.Machines, retry: retry})
-	return rows, strings.Join(issues, " · "), ctx.Err()
+	return rows, machines, ctx.Err()
 }
 
 func (s *Service) localRows(ctx context.Context, records []core.Terminal) ([]Row, error) {

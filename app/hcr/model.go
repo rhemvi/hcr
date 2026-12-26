@@ -16,7 +16,7 @@ type dashboardService interface {
 	Root() string
 	Commands() []runner.Row
 	Watch(context.Context, func()) error
-	Overview(context.Context) ([]runner.Row, string, error)
+	Overview(context.Context) ([]runner.Row, []runner.MachineStatus, error)
 	Start(context.Context, runner.Row) error
 	Stop(context.Context, runner.Row) error
 	Restart(context.Context, runner.Row) error
@@ -41,18 +41,21 @@ type dashboard struct {
 	selected      int
 	width, height int
 
-	connected   bool
-	listErr     error
-	listing     bool
-	generation  uint64
-	watchCtx    context.Context
-	cancelWatch context.CancelFunc
-	dirty       bool
-	pending     bool
-	syncing     bool
-	notice      string
-	remoteIssue string
-	transitions map[taskKey]transition
+	connected      bool
+	listErr        error
+	listing        bool
+	generation     uint64
+	watchCtx       context.Context
+	cancelWatch    context.CancelFunc
+	dirty          bool
+	pending        bool
+	syncing        bool
+	notice         string
+	machines       []runner.MachineStatus
+	machinePage    int
+	remoteIssue    string
+	connectedCount int
+	transitions    map[taskKey]transition
 
 	confirm     string
 	help        bool
@@ -72,7 +75,7 @@ type dashboard struct {
 type outputTick uint64
 
 type listed struct {
-	issue      string
+	machines   []runner.MachineStatus
 	generation uint64
 	rows       []runner.Row
 	err        error
@@ -149,8 +152,8 @@ func (m *dashboard) refresh() tea.Cmd {
 	m.dirty = false
 	service, ctx, generation := m.service, m.watchCtx, m.generation
 	return func() tea.Msg {
-		rows, issue, err := service.Overview(ctx)
-		return listed{issue, generation, rows, err}
+		rows, machines, err := service.Overview(ctx)
+		return listed{machines, generation, rows, err}
 	}
 }
 
@@ -166,7 +169,7 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	m.syncing = false
 	m.listErr = nil
 	m.connected = true
-	m.remoteIssue = msg.issue
+	m.setMachines(msg.machines)
 	m.reconcile(msg.rows)
 	readID := m.readID
 	m.setRows(msg.rows)
@@ -351,6 +354,19 @@ func (m *dashboard) key(key string) tea.Cmd {
 		}
 		m.scope = (m.scope + delta + scope(len(scopeNames))) % scope(len(scopeNames))
 		m.filter(true)
+		return nil
+	}
+	if !m.showOutput && m.scope == remoteActive && (key == "pgup" || key == "pgdown") {
+		size := m.machinePageSize(m.height - len(m.footer()) - 2)
+		if size > 0 {
+			last := (len(m.machines) - 1) / size
+			m.machinePage = min(m.machinePage, last)
+			if key == "pgup" {
+				m.machinePage = max(0, m.machinePage-1)
+			} else {
+				m.machinePage = min(last, m.machinePage+1)
+			}
+		}
 		return nil
 	}
 	if len(m.rows) == 0 || m.ctx.Err() != nil {

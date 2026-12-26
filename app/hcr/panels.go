@@ -12,6 +12,7 @@ var shortcuts = []string{
 	"Cards",
 	"  Arrows / hjkl    Move selection",
 	"  Tab / Shift+Tab  Switch views",
+	"  PgUp / PgDn      Page through machines in Remote",
 	"  Enter            Open logs",
 	"  s                Start local task or stop selected run",
 	"  R                Restart selected task",

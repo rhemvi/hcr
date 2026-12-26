@@ -123,7 +123,7 @@ Use `Tab` and `Shift+Tab` to switch views:
 - **All** shows the current project first, followed by active tasks from other projects on this PC and connected machines.
 - **Project** shows the current project’s tasks, including idle and finished tasks.
 - **This PC** shows running and pending tasks across all projects on this computer.
-- **Remote** shows running and pending tasks on connected machines, grouped by machine and project.
+- **Remote** lists registered machines and their connection states above running and pending tasks grouped by machine and project. Use `PgUp` and `PgDn` to browse up to five machines per page without moving the selected task. On shorter screens, fewer machines fit.
 
 You can use **This PC** and **Remote** from any directory, even without a Taskfile.
 
