@@ -16,7 +16,7 @@ type dashboardService interface {
 	Root() string
 	Commands() []runner.Row
 	Watch(context.Context, func()) error
-	List(context.Context) ([]runner.Row, error)
+	Overview(context.Context) ([]runner.Row, string, error)
 	Start(context.Context, runner.Row) error
 	Stop(context.Context, runner.Row) error
 	Restart(context.Context, runner.Row) error
@@ -51,6 +51,7 @@ type dashboard struct {
 	pending     bool
 	syncing     bool
 	notice      string
+	remoteIssue string
 	transitions map[taskKey]transition
 
 	confirm     string
@@ -71,6 +72,7 @@ type dashboard struct {
 type outputTick uint64
 
 type listed struct {
+	issue      string
 	generation uint64
 	rows       []runner.Row
 	err        error
@@ -83,7 +85,7 @@ type output struct {
 	styled string
 }
 
-type taskKey struct{ root, id, instance string }
+type taskKey struct{ machine, root, id, instance string }
 
 type transition struct {
 	previous runner.Row
@@ -97,7 +99,7 @@ type changed struct {
 }
 
 func keyOf(row runner.Row) taskKey {
-	return taskKey{row.Root, row.ID, row.Instance}
+	return taskKey{row.MachineID, row.Root, row.ID, row.Instance}
 }
 
 func (t transition) confirmed(row runner.Row) bool {
@@ -147,8 +149,8 @@ func (m *dashboard) refresh() tea.Cmd {
 	m.dirty = false
 	service, ctx, generation := m.service, m.watchCtx, m.generation
 	return func() tea.Msg {
-		rows, err := service.List(ctx)
-		return listed{generation, rows, err}
+		rows, issue, err := service.Overview(ctx)
+		return listed{issue, generation, rows, err}
 	}
 }
 
@@ -164,6 +166,7 @@ func (m *dashboard) applyList(msg listed) tea.Cmd {
 	m.syncing = false
 	m.listErr = nil
 	m.connected = true
+	m.remoteIssue = msg.issue
 	m.reconcile(msg.rows)
 	readID := m.readID
 	m.setRows(msg.rows)
@@ -407,7 +410,7 @@ func (m *dashboard) key(key string) tea.Cmd {
 }
 
 func (m *dashboard) localActions() bool {
-	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].root == m.service.Root()
+	return m.scope != globalActive && len(m.groups) > 0 && m.groups[0].machine == "" && m.groups[0].root == m.service.Root()
 }
 
 func (m *dashboard) action(key string) tea.Cmd {

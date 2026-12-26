@@ -2,10 +2,12 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rhemvi/hcr/foundation/core"
@@ -13,12 +15,25 @@ import (
 )
 
 func (s *Service) Find(ctx context.Context, id string) (Row, error) {
-	rows, err := s.List(ctx)
+	var rows []Row
+	var err error
+	if strings.Contains(id, "/") {
+		rows, err = s.List(ctx)
+	} else {
+		var records []core.Terminal
+		records, err = s.records(ctx)
+		if err == nil {
+			rows, err = s.localRows(ctx, records)
+		}
+	}
 	if err != nil {
 		return Row{}, err
 	}
 	for _, r := range rows {
-		if r.ID == id && r.Root == s.Root() {
+		if r.Machine == "" && r.ID == id && r.Root == s.Root() {
+			if strings.Contains(id, "/") && slices.ContainsFunc(rows, func(row Row) bool { return row.Machine != "" && row.ControlAddress() == id }) {
+				return Row{}, fmt.Errorf("%q matches both a local task and a remote terminal", id)
+			}
 			return r, nil
 		}
 	}
@@ -31,7 +46,7 @@ func (s *Service) Find(ctx context.Context, id string) (Row, error) {
 }
 
 func (s *Service) Start(ctx context.Context, row Row) error {
-	if !row.Local || row.Root != s.Root() {
+	if row.Machine != "" || !row.Local || row.Root != s.Root() {
 		return fmt.Errorf("start %q from its project directory", row.ID)
 	}
 	if row.Live || row.Pending {
@@ -42,10 +57,29 @@ func (s *Service) Start(ctx context.Context, row Row) error {
 }
 
 func (s *Service) Stop(ctx context.Context, row Row) error {
+	if row.Machine != "" {
+		if row.MachineID == "" || row.ControlAddress() == "" || (!row.Live && !row.Pending) {
+			return fmt.Errorf("invalid remote task %q", row.ID)
+		}
+		address := row.route(row.ControlAddress())
+		t, err := s.client.Get(ctx, address)
+		if err != nil {
+			return err
+		}
+		if !row.matchesRemote(t) {
+			return fmt.Errorf("refusing to stop changed or unrelated remote terminal %q", row.ControlAddress())
+		}
+		if t.State != "live" {
+			return nil
+		}
+		if row.Live {
+			return s.killLive(ctx, address)
+		}
+	}
 	if row.Pending && row.run != "" {
 		watchCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		return s.cancelRun(ctx, row.run, s.listen(watchCtx, nil, row.run))
+		return s.cancelRun(ctx, row.MachineID, row.run, s.listenOn(watchCtx, row.Machine, nil, row.run))
 	}
 	if !row.Live {
 		return fmt.Errorf("%s is not running", row.ID)
@@ -53,8 +87,22 @@ func (s *Service) Stop(ctx context.Context, row Row) error {
 	return s.kill(ctx, row.Address)
 }
 
+func (row Row) matchesRemote(t core.Terminal) bool {
+	if t.Address != row.ControlAddress() || !strings.HasPrefix(t.Address, row.Machine+"/") {
+		return false
+	}
+	t.Address = strings.TrimPrefix(t.Address, row.Machine+"/")
+	if !owned(t) || t.Labels[rootLabel] != row.Root || t.Labels[runLabel] != row.run {
+		return false
+	}
+	if row.Pending {
+		return !row.Live && t.Labels[roleLabel] == coordinator && t.Name == row.run
+	}
+	return t.Labels[commandLabel] == row.ID && (t.Labels[roleLabel] == application || t.Labels[roleLabel] == "")
+}
+
 func (s *Service) Restart(ctx context.Context, row Row) error {
-	if !row.Local || row.Root != s.Root() {
+	if row.Machine != "" || !row.Local || row.Root != s.Root() {
 		return fmt.Errorf("restart %q from its project directory", row.ID)
 	}
 	if row.Live || row.Pending {
@@ -77,6 +125,10 @@ func (s *Service) kill(ctx context.Context, address string) error {
 	if t.State != "live" {
 		return nil
 	}
+	return s.killLive(ctx, address)
+}
+
+func (s *Service) killLive(ctx context.Context, address string) error {
 	if err := s.client.Kill(ctx, address); err != nil {
 		if rpc, ok := errors.AsType[*core.RPCError](err); !ok || rpc.Kind != "finished" {
 			return err
@@ -85,24 +137,27 @@ func (s *Service) kill(ctx context.Context, address string) error {
 	return nil
 }
 
-// Cancel through the document first so the scheduler stops submitting new work before teardown.
-func (s *Service) cancelRun(parent context.Context, run string, events *eventStream) error {
+// Preserve fields written by other HCR versions when setting the coordinator's cancel flag.
+func (s *Service) cancelRun(parent context.Context, on, run string, events *eventStream) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	w := events.watch("", run)
 	defer w.close()
 	for {
-		var doc snapshot
-		version, err := s.client.DocGet(ctx, run, &doc)
+		var doc map[string]json.RawMessage
+		version, err := s.client.DocGetOn(ctx, on, run, &doc)
 		if err != nil {
 			return err
 		}
-		if doc.Done {
+		if string(doc["done"]) == "true" {
 			return nil
 		}
-		if !doc.Cancel {
-			doc.Cancel = true
-			if _, err = s.client.DocSet(ctx, run, version, doc); err != nil {
+		if string(doc["cancel"]) != "true" {
+			if doc == nil {
+				doc = make(map[string]json.RawMessage)
+			}
+			doc["cancel"] = json.RawMessage("true")
+			if _, err = s.client.DocSetOn(ctx, on, run, version, doc); err != nil {
 				if rpc, ok := errors.AsType[*core.RPCError](err); ok && rpc.Kind == "conflict" {
 					continue
 				}
@@ -171,7 +226,7 @@ func (s *Service) Shutdown(ctx context.Context, plan Shutdown) error {
 	group.SetLimit(8)
 	for _, t := range plan.coordinators {
 		group.Go(func() error {
-			if err := s.cancelRun(ctx, t.Name, events); err != nil {
+			if err := s.cancelRun(ctx, "", t.Name, events); err != nil {
 				if stopErr := s.kill(ctx, t.Address); stopErr != nil {
 					return errors.Join(err, stopErr)
 				}

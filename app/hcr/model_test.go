@@ -48,9 +48,9 @@ func (s *tasks) Watch(ctx context.Context, refresh func()) error {
 	return ctx.Err()
 }
 
-func (s *tasks) List(ctx context.Context) ([]runner.Row, error) {
+func (s *tasks) Overview(ctx context.Context) ([]runner.Row, string, error) {
 	s.listCtx = ctx
-	return slices.Clone(s.rows), s.listErr
+	return slices.Clone(s.rows), "", s.listErr
 }
 
 func (s *tasks) ReadHistory(ctx context.Context, row runner.Row, previous []runner.Step) ([]runner.Step, int) {

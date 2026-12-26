@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/foundation/core"
@@ -38,12 +39,30 @@ type Service struct {
 	client  core.Client
 	binary  string
 
-	historyMu sync.Mutex
-	seen      map[string]string
-	finished  map[key]progress
+	machines atomic.Pointer[machineState]
+	history  taskHistory
+}
+
+type taskHistory struct {
+	mu       sync.Mutex
+	seen     map[string]string
+	finished map[key]progress
+}
+
+type taskList struct {
+	client   core.Client
+	root     string
+	commands []Row
+	history  *taskHistory
+	on       string
+}
+
+func newHistory() taskHistory {
+	return taskHistory{seen: make(map[string]string), finished: make(map[key]progress)}
 }
 
 type Row struct {
+	Machine, MachineID                             string
 	Root, ID, Description, Address, Status, Detail string
 	Instance                                       string
 	Live, Local, Pending                           bool
@@ -52,7 +71,7 @@ type Row struct {
 }
 
 func New(p project.Project, client core.Client, binary string) *Service {
-	return &Service{project: p, client: client, binary: binary, seen: make(map[string]string), finished: make(map[key]progress)}
+	return &Service{project: p, client: client, binary: binary, history: newHistory()}
 }
 
 func (s *Service) Root() string { return s.project.Root }
@@ -104,6 +123,9 @@ func owned(t core.Terminal) bool {
 
 // Watch invalidates the task list when terminal lifecycle or coordinator progress changes.
 func (s *Service) Watch(ctx context.Context, refresh func()) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go s.watchMachines(ctx, refresh)
 	return s.client.Subscribe(ctx, map[string]string{managedLabel: "1"}, []string{"hcr-run-*"}, func(kind string) {
 		switch kind {
 		case "snapshot", "created", "finished", "lost", "restarted", "removed", "labels", "doc":
@@ -196,11 +218,7 @@ func finishedLater(a, b core.Terminal) bool {
 	return newer(a, b)
 }
 
-func (s *Service) List(ctx context.Context) ([]Row, error) {
-	records, err := s.records(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (s taskList) rows(ctx context.Context, records []core.Terminal) ([]Row, error) {
 	apps := make(map[executionKey]core.Terminal)
 	runs := make(map[string]core.Terminal)
 	byAddress := make(map[string]core.Terminal)
@@ -223,13 +241,13 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 					apps[k], t = t, current
 				}
 				siblings = append(siblings, t)
-			} else if (root == s.Root() || t.State == "live") && preferred(t, current) {
+			} else if (root == s.root || t.State == "live") && preferred(t, current) {
 				apps[k] = t
 			}
 		}
 	}
 	metadata, err := s.progress(ctx, runs, apps, byAddress)
-	if err != nil {
+	if err != nil && s.on == "" {
 		return nil, err
 	}
 	for k := range metadata {
@@ -252,7 +270,7 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	var parallel []executionKey
 	for k, t := range apps {
 		currentActive := active(k)
-		if k.root != s.Root() && !currentActive {
+		if k.root != s.root && !currentActive {
 			continue
 		}
 		old, ok := primary[k.key]
@@ -283,15 +301,16 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 		row.apply(term, step)
 		row.setOutput(step, byAddress)
 	}
-	rows := s.Commands()
+	rows := s.commands
 	for i := range rows {
-		id := key{s.Root(), rows[i].ID}
+		id := key{s.root, rows[i].ID}
 		if k, ok := primary[id]; ok {
 			fill(&rows[i], k)
 			delete(primary, id)
 		}
 	}
 	count := len(rows)
+	rows = slices.Grow(rows, len(primary)+len(parallel)+len(siblings))
 	for _, k := range primary {
 		if active(k) || runs[k.run].State == "live" {
 			row := Row{Root: k.root, ID: k.id}
@@ -316,7 +335,7 @@ func (s *Service) List(ctx context.Context) ([]Row, error) {
 	slices.SortFunc(rows[count:], func(a, b Row) int {
 		return cmp.Or(strings.Compare(a.Root, b.Root), strings.Compare(a.ID, b.ID), strings.Compare(a.Instance, b.Instance))
 	})
-	return rows, nil
+	return rows, err
 }
 
 // Only a service recheck may report on another run's terminal. Keep its original command log.
@@ -331,12 +350,12 @@ func serviceProgress(runs map[string]core.Terminal, current, other progress) pro
 }
 
 // Keep concurrent runs separate until their task states and terminals have been paired.
-func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, apps map[executionKey]core.Terminal, byAddress map[string]core.Terminal) (map[executionKey]progress, error) {
-	s.historyMu.Lock()
-	defer s.historyMu.Unlock()
-	for run, revision := range s.seen {
+func (s taskList) progress(ctx context.Context, runs map[string]core.Terminal, apps map[executionKey]core.Terminal, byAddress map[string]core.Terminal) (map[executionKey]progress, error) {
+	s.history.mu.Lock()
+	defer s.history.mu.Unlock()
+	for run, revision := range s.history.seen {
 		if t, ok := runs[run]; !ok || t.Labels[historyLabel] != revision {
-			delete(s.seen, run)
+			delete(s.history.seen, run)
 		}
 	}
 	needed := make(map[string]bool)
@@ -358,9 +377,9 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 		}
 		metadata[k] = step
 	}
-	for id, step := range s.finished {
-		if _, ok := s.seen[step.run]; !ok {
-			delete(s.finished, id)
+	for id, step := range s.history.finished {
+		if _, ok := s.history.seen[step.run]; !ok {
+			delete(s.history.finished, id)
 		}
 	}
 	add := func(id key, step progress) {
@@ -372,7 +391,7 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			index(id, step)
 			return
 		}
-		old, ok := s.finished[id]
+		old, ok := s.history.finished[id]
 		if service.Address != "" && step.Address != service.Address {
 			return
 		}
@@ -381,16 +400,28 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 		} else if ok && service.Address == "" && !finishedLater(runs[step.run], runs[old.run]) {
 			return
 		}
-		s.finished[id] = step
+		s.history.finished[id] = step
+	}
+	var remoteDocs map[string]*snapshot
+	var readErr error
+	if s.on != "" {
+		remoteDocs, readErr = s.remoteDocuments(ctx, runs, needed)
 	}
 	for run, t := range runs {
 		root := t.Labels[rootLabel]
-		if _, seen := s.seen[run]; seen || t.State != "live" && root != s.Root() && !needed[run] {
-			continue
-		}
 		var doc snapshot
-		if _, err := s.client.DocGet(ctx, run, &doc); err != nil {
-			return nil, err
+		if s.on != "" {
+			if remoteDocs[run] == nil {
+				continue
+			}
+			doc = *remoteDocs[run]
+		} else {
+			if _, seen := s.history.seen[run]; seen || t.State != "live" && root != s.root && !needed[run] {
+				continue
+			}
+			if _, err := s.client.DocGet(ctx, run, &doc); err != nil {
+				return nil, err
+			}
 		}
 		target := key{root, t.Labels[targetLabel]}
 		if target.id != "" && doc.Tasks[target.id].State == "" && apps[executionKey{target, run}].Address == "" {
@@ -415,18 +446,18 @@ func (s *Service) progress(ctx context.Context, runs map[string]core.Terminal, a
 			add(k.key, step)
 		}
 		if t.State != "live" {
-			s.seen[run] = t.Labels[historyLabel]
+			s.history.seen[run] = t.Labels[historyLabel]
 		}
 	}
-	for id, step := range s.finished {
+	for id, step := range s.history.finished {
 		index(id, step)
 	}
-	return metadata, nil
+	return metadata, readErr
 }
 
 func (s *Service) Attach(ctx context.Context, row Row, in *os.File, out io.Writer) error {
 	if !row.Live {
 		return fmt.Errorf("%s is not running", row.ID)
 	}
-	return s.client.Attach(ctx, row.Address, in, out)
+	return s.client.Attach(ctx, row.route(row.Address), in, out)
 }

@@ -91,11 +91,11 @@ func (r *Row) setOutput(p progress, terminals map[string]core.Terminal) {
 func (r Row) HasOutput() bool { return r.output != nil || r.Address != "" }
 
 func (r Row) SameRun(other Row) bool {
-	return r.run == other.run && (r.run != "" || r.Address == other.Address)
+	return r.MachineID == other.MachineID && r.run == other.run && (r.run != "" || r.Address == other.Address)
 }
 
 func (r Row) SameOutput(other Row) bool {
-	return r.run == other.run && r.Address == other.Address && (r.output == other.output ||
+	return r.MachineID == other.MachineID && r.run == other.run && r.Address == other.Address && (r.output == other.output ||
 		r.output != nil && other.output != nil && slices.Equal(r.output.steps, other.output.steps))
 }
 
@@ -135,7 +135,7 @@ func (s *Service) read(ctx context.Context, row Row, previous []Step, observe st
 			steps[i].Text = previous[i].Text
 			continue
 		}
-		text, err := s.client.Read(ctx, step.Address)
+		text, err := s.client.Read(ctx, row.route(step.Address))
 		if err != nil {
 			steps[i].Problem = "Cannot read output: " + err.Error()
 			continue

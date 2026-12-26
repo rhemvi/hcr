@@ -67,11 +67,18 @@ func pair(left, right string, width int) string {
 	return left + strings.Repeat(" ", space-ansi.StringWidth(left)) + right
 }
 
+func projectLocation(row runner.Row) string {
+	if row.Machine != "" {
+		return singleLine(row.Machine + " · " + row.Root)
+	}
+	return singleLine(row.Root)
+}
+
 func (m *dashboard) header() string {
 	if m.showOutput {
 		row := m.rows[m.selected]
 		light, status, _ := m.status(row)
-		return pair(accent.Render("HCR")+"  "+singleLine(row.Root), light+" "+status, m.width)
+		return pair(accent.Render("HCR")+"  "+projectLocation(row), light+" "+status, m.width)
 	}
 	state := "Connecting…"
 	if m.connected {
@@ -80,6 +87,9 @@ func (m *dashboard) header() string {
 			live += group.live
 		}
 		state = good.Render(fmt.Sprintf("● %d live", live))
+		if m.remoteIssue != "" && m.scope != localProject {
+			state = warning.Render(fit(singleLine(m.remoteIssue), max(1, m.width/2))) + "  " + state
+		}
 	} else if m.listErr != nil {
 		state = warning.Render("Disconnected · stale")
 	}
@@ -130,7 +140,7 @@ func (m *dashboard) card(row runner.Row, width int, focused bool) [cardHeight]st
 		corner, edge, end = "┏", "━", "┓"
 	}
 	location := singleLine(filepath.Base(row.Root))
-	if row.Root == m.service.Root() {
+	if row.Machine == "" && row.Root == m.service.Root() {
 		location = "here · " + location
 	}
 	inside := width - 4
@@ -179,7 +189,9 @@ func (m *dashboard) tabs() string {
 func (m *dashboard) projectTitle(group projectGroup, firstOther bool) string {
 	name := singleLine(filepath.Base(group.root))
 	title := name + "  " + muted.Render(singleLine(group.root))
-	if group.root == m.service.Root() {
+	if group.machine != "" {
+		title = singleLine(group.machine) + " · " + title
+	} else if group.root == m.service.Root() {
 		if m.scope == globalActive {
 			title = name + "  " + muted.Render("here")
 		} else {
@@ -243,7 +255,7 @@ func (m *dashboard) grid(height int) []string {
 		if i == first || row.group != m.bands[i-1].group {
 			group := m.groups[row.group]
 			lines = append(lines, m.projectTitle(group, firstOther))
-			if group.root != m.service.Root() {
+			if group.machine != "" || group.root != m.service.Root() {
 				firstOther = false
 			}
 		}
@@ -369,7 +381,7 @@ func (m *dashboard) footer() []string {
 	}
 	count := muted.Render(fmt.Sprintf("%d / %d", m.selected+1, len(m.rows)))
 	name := middle(singleLine(row.ID), max(3, m.width-ansi.StringWidth(count)-1))
-	lines = append(lines, pair(accent.Render(name)+"  "+singleLine(row.Root), count, m.width))
+	lines = append(lines, pair(accent.Render(name)+"  "+projectLocation(row), count, m.width))
 	budget := m.cardFooterHeight()
 	hints := m.hints(row, available, min(2, budget-2))
 	slots := budget - len(hints)

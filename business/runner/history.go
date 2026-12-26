@@ -15,7 +15,7 @@ type HistoryScope struct {
 }
 
 func (r Row) CanCleanHistory() bool {
-	return !r.Live && !r.Pending && r.Status != "Not started"
+	return r.Machine == "" && !r.Live && !r.Pending && r.Status != "Not started"
 }
 
 type runHistory struct {

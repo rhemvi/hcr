@@ -10,6 +10,7 @@ import (
 )
 
 type Event struct {
+	Machine  string `json:"machine"`
 	Type     string `json:"type"`
 	Terminal string `json:"terminal"`
 	Data     struct {

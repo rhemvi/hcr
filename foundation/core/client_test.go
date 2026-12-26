@@ -265,7 +265,7 @@ func TestSubscribeEventIdentity(t *testing.T) {
 	client := expectRPC(t, "events.subscribe", `{"labels":{"managed":"1"},"docs":["run-*"]}`, `{"jsonrpc":"2.0","id":1,"result":{}}
 {"jsonrpc":"2.0","method":"event","params":{"type":"finished","terminal":"t7","data":{"exit_code":0}}}
 {"jsonrpc":"2.0","method":"missed","params":{"seq":7}}
-{"jsonrpc":"2.0","method":"event","params":{"type":"doc","data":{"name":"run-1","version":2}}}`)
+{"jsonrpc":"2.0","method":"event","params":{"type":"doc","machine":"mini","data":{"name":"run-1","version":2}}}`)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var got []Event
@@ -275,7 +275,25 @@ func TestSubscribeEventIdentity(t *testing.T) {
 			cancel()
 		}
 	})
-	if !errors.Is(err, context.Canceled) || len(got) != 4 || got[0].Type != "snapshot" || got[1].Terminal != "t7" || got[1].Type != "finished" || got[2].Type != "snapshot" || got[3].Data.Name != "run-1" || got[3].Data.Version != 2 {
+	if !errors.Is(err, context.Canceled) || len(got) != 4 || got[0].Type != "snapshot" || got[1].Terminal != "t7" || got[1].Type != "finished" || got[2].Type != "snapshot" || got[3].Machine != "mini" || got[3].Data.Name != "run-1" || got[3].Data.Version != 2 {
 		t.Fatalf("events=%+v err=%v", got, err)
+	}
+}
+
+func TestMachineRouting(t *testing.T) {
+	inventory := expectRPC(t, "terminal.list", `{"all":true,"labels":{"hcr.managed":"1"}}`, `{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"mini/t3"}],"machines":[{"name":"mini","id":"abc","state":"connected"}]}}`)
+	got, err := inventory.Inventory(t.Context(), map[string]string{"hcr.managed": "1"})
+	if err != nil || len(got.Machines) != 1 || got.Machines[0] != (Machine{ID: "abc", Name: "mini", State: "connected"}) || len(got.Terminals) != 1 || got.Terminals[0].Address != "mini/t3" {
+		t.Fatalf("inventory %+v: %v", got, err)
+	}
+	get := expectRPC(t, "doc.get", `{"name":"run","on":"abc"}`, `{"jsonrpc":"2.0","id":1,"result":{"version":4,"value":{"address":"t3"}}}`)
+	var doc map[string]string
+	version, err := get.DocGetOn(t.Context(), "abc", "run", &doc)
+	if err != nil || version != 4 || doc["address"] != "t3" {
+		t.Fatalf("doc %+v: %v", doc, err)
+	}
+	set := expectRPC(t, "doc.set", `{"name":"run","on":"abc","version":4,"value":{"address":"t3"}}`, `{"jsonrpc":"2.0","id":1,"result":{"version":5}}`)
+	if version, err := set.DocSetOn(t.Context(), "abc", "run", version, doc); err != nil || version != 5 {
+		t.Fatalf("set version %d: %v", version, err)
 	}
 }

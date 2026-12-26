@@ -21,7 +21,7 @@ For **managed runs**, HCR replaces Task’s default command executor with [Herdr
 | `hcr serve --detach` | In a Core-managed terminal. HCR returns after submitting the run. |
 | `hcr` | Opens the dashboard. Tasks started here also run in Core. |
 
-The dashboard shows tasks managed by HCR in the same local Core session. It doesn’t take over unrelated processes or foreground commands.
+The dashboard shows HCR-managed tasks in your Core session and active HCR tasks on its connected machines. It doesn’t take over unrelated processes or foreground commands.
 
 ## Install
 
@@ -84,6 +84,21 @@ hcr attach t7   # Replace t7 with a live terminal address from hcr ls
 hcr kill t7
 ```
 
+## Watch tasks on another machine
+
+HCR uses the machines registered with your local Herdr Core session, including machines added through Herdr Desktop. To add an SSH host yourself, run `hc machine add mac-mini --name mini`. Check the connection with `hc machine ls`.
+
+Start a managed task **on the other machine** with `hcr serve --detach`. Open `hcr` locally. **All** and **Global** show remote tasks grouped by machine and project while they run, start or wait for dependencies. The group disappears when its last active task finishes. HCR does not scan remote Taskfiles or show idle projects.
+
+Use `Enter` for live output, `a` to interact and `Ctrl+]` to return to the dashboard. Use `s` to stop the selected task or cancel a waiting run. From the CLI, use the full address shown by `hcr ls`.
+
+```sh
+hcr attach mini/t7
+hcr kill mini/t7
+```
+
+Starting, restarting, dependency reuse, project shutdown, `kill-all` and history cleanup stay local. If a machine disconnects, its tasks leave the view until Core reconnects. A dropped connection does not tell you whether the remote command finished.
+
 ## Dashboard
 
 Task cards update when Core reports a terminal or task progress change, including runs started from another shell. If Core disconnects, the dashboard marks the cards stale and refreshes them automatically when it reconnects.
@@ -109,7 +124,7 @@ Use `Tab` and `Shift+Tab` to switch views:
 | `?` | Show keyboard shortcuts from cards or logs. Scroll with ↑/↓ and close with `Esc` or `?`. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
 
-**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in Global. To preview and confirm a shutdown across all projects, use `hcr kill-all`.
+**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in Global. To preview and confirm a shutdown across all local projects, use `hcr kill-all`.
 
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 
@@ -128,14 +143,14 @@ With `ignore_error: true`, the command log marks the nonzero exit as ignored, ev
 ```sh
 hcr clean-history frontend:install  # One task in the current project
 hcr clean-history                   # The current project
-hcr clean-history --all             # All HCR projects in this Core session
+hcr clean-history --all             # All local HCR projects in this Core session
 ```
 
 The CLI commands above and the dashboard’s single-task `c` shortcut remove finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
 
 `C` targets the project where you opened the dashboard, even if another project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
 
-To **stop all HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
+To **stop all local HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
 
 ## Command line
 
