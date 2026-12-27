@@ -276,7 +276,7 @@ go build -tags no_remote -o .bin/hcr ./app/hcr
 export PATH="$PWD/.bin:$PATH"
 ```
 
-Release builds and `task go:build` use `no_remote`. Taskfiles and includes are read locally on the machine running the task, including when you use `--on`. To fetch Taskfiles over HTTP(S) or Git, omit `-tags no_remote` when building from source.
+Release builds and `task go:build` use `no_remote`. Taskfiles and includes are read locally on the machine running the task, including when you use `--on`. To enable HTTP(S) and Git Taskfiles and their download, cache and TLS flags, omit `-tags no_remote` when building from source.
 
 ### Releases
 

@@ -32,7 +32,7 @@ func TestRemoteCommandScope(t *testing.T) {
 }
 
 func TestRemoteArguments(t *testing.T) {
-	argv := []string{"run", "restart", "--on=mini", "--detach", "-d", "some dir", "-f", "--color=false", "--trusted-hosts=a,b", "--trusted-hosts=c", "VAR=a b", "--", "--on", "other", "-d", "a b", ""}
+	argv := []string{"run", "restart", "--on=mini", "--detach", "-d", "some dir", "-f", "--color=false", "--temp-dir=a,b", "--temp-dir=c", "VAR=a b", "--", "--on", "other", "-d", "a b", ""}
 	o, err := parse(argv, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestRemoteArguments(t *testing.T) {
 	if err = o.validateRemote(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--detach=true", "--force=true", "--color=false", "--trusted-hosts=a,b", "--trusted-hosts=c", "run", "restart", "VAR=a b", "--", "--on", "other", "-d", "a b", ""}
+	want := []string{"--detach=true", "--force=true", "--color=false", "--temp-dir=a,b", "--temp-dir=c", "run", "restart", "VAR=a b", "--", "--on", "other", "-d", "a b", ""}
 	if o.on != "mini" || o.inv.Dir != "some dir" || !slices.Equal(o.forward, want) {
 		t.Fatalf("got %q %q %q", o.on, o.inv.Dir, o.forward)
 	}
