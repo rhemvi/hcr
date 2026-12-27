@@ -9,7 +9,7 @@ Run and manage development tasks across repositories, directories, and Git workt
 > [!IMPORTANT]
 > **HCR is under heavy development.** Commands and behavior may change between [nightly builds](https://github.com/rhemvi/hcr/releases/tag/nightly). We’ll publish the first versioned release once HCR stabilizes.
 
-![HCR dashboard showing tasks in the current storefront project and running services from another project](.github/dashboard.png)
+![HCR dashboard showing local storefront and payments tasks alongside analytics services on the remote machine mini, with mini/t2 selected](.github/dashboard.png)
 
 HCR includes the [Task](https://taskfile.dev/) engine and supports nearly all Taskfile features. You can use most existing `Taskfile.yml` files unchanged. Run `hcr build` instead of `task build` and Task still resolves variables, runs dependencies and checks whether the build is up to date.
 
