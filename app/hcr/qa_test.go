@@ -197,7 +197,7 @@ func startCoreWithPath(t testing.TB, binary, path string) qaCore {
 func qaBinary(t testing.TB) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "hcr")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-tags", "no_remote", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build HCR: %v: %s", err, out)
 	}
 	return binary

@@ -272,9 +272,11 @@ Use Go 1.26.8 or newer:
 ```sh
 git clone https://github.com/rhemvi/hcr.git
 cd hcr
-go build -o .bin/hcr ./app/hcr
+go build -tags no_remote -o .bin/hcr ./app/hcr
 export PATH="$PWD/.bin:$PATH"
 ```
+
+Release builds and `task go:build` use `no_remote`. Taskfiles and includes are read locally on the machine running the task, including when you use `--on`. To fetch Taskfiles over HTTP(S) or Git, omit `-tags no_remote` when building from source.
 
 ### Releases
 
@@ -306,7 +308,7 @@ git clone --branch hcr https://github.com/rhemvi/task.git task
 go work init . ./task
 ```
 
-The workspace uses `./task` directly, including uncommitted changes. Git ignores the checkout and workspace files. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
+The workspace uses `./task` directly, including uncommitted changes. Git ignores the checkout and workspace files. Run `go list -f '{{.Dir}}' github.com/go-task/task/v3` to see which copy is active. Use `GOWORK=off go build -tags no_remote ./app/hcr` and `GOWORK=off task go:test` to check the pinned version before release.
 
 ## License
 
