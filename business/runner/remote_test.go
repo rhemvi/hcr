@@ -81,6 +81,8 @@ func TestPartialRemoteInventory(t *testing.T) {
 				switch {
 				case req.Method == "terminal.list":
 					response["result"] = list
+				case req.Method == "doc.get" && req.Params.On == "" && req.Params.Name == registryDocument:
+					response["result"] = map[string]any{"value": nil, "version": 0}
 				case req.Method == "doc.get" && req.Params.On == "abc" && req.Params.Name == "hcr-run-good":
 					doc := snapshot{Tasks: map[string]progress{"waiting": {State: "Waiting", Steps: []commandStep{{Address: "other/t1"}}}}}
 					response["result"] = map[string]any{"value": doc, "version": 1}

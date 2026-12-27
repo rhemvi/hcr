@@ -45,7 +45,7 @@ func run() error {
 	}
 	return runCLI(ctx, os.Args[1:], func() (core.Client, error) {
 		client, err := coreClient()
-		if err != nil {
+		if err != nil || len(os.Args) > 1 && os.Args[1] == "doctor" {
 			return client, err
 		}
 		return client, ensureCore(ctx, client.Socket)

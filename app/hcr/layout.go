@@ -14,7 +14,7 @@ const (
 	allProjects scope = iota
 	localProject
 	localActive
-	remoteActive
+	remoteProjects
 )
 
 var scopeNames = [...]string{"All", "Project", "This PC", "Remote"}
@@ -61,8 +61,8 @@ func (m *dashboard) filter(switched bool) {
 		previous = m.rows[m.selected]
 	}
 	m.rows = m.all
-	switch m.scope {
-	case localProject:
+	switch {
+	case m.scope == localProject && m.filters == (cardFilters{}):
 		root := m.service.Root()
 		for i, row := range m.all {
 			if row.Machine != "" || row.Root != root {
@@ -70,11 +70,25 @@ func (m *dashboard) filter(switched bool) {
 				break
 			}
 		}
-	case localActive, remoteActive:
-		remote := m.scope == remoteActive
+	case m.scope != allProjects || m.filters != (cardFilters{}):
+		root := m.service.Root()
 		m.active = m.active[:0]
 		for _, row := range m.all {
-			if (row.Machine != "") == remote && (row.Live || row.Pending) {
+			switch m.scope {
+			case localProject:
+				if row.Machine != "" || row.Root != root {
+					continue
+				}
+			case localActive:
+				if row.Machine != "" || !row.Live && !row.Pending {
+					continue
+				}
+			case remoteProjects:
+				if row.Machine == "" || !row.Live && !row.Pending && !row.Registered {
+					continue
+				}
+			}
+			if m.filters.matches(row) {
 				m.active = append(m.active, row)
 			}
 		}

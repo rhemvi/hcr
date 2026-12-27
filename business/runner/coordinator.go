@@ -42,7 +42,7 @@ type commandStep struct {
 }
 
 type progress struct {
-	State   string        `json:"state"`
+	State   Status        `json:"state"`
 	Address string        `json:"address,omitempty"`
 	Detail  string        `json:"detail,omitempty"`
 	Steps   []commandStep `json:"steps,omitempty"`
@@ -274,17 +274,17 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 	prior := e.doc.Tasks[id]
 	if len(steps) == 0 && e.running[id] > 0 {
 		switch p.State {
-		case "Failed":
+		case StatusFailed:
 			prior.failure = p.Detail
 			e.doc.Tasks[id] = prior
 			return false
-		case "Completed", "Stopped", "Waiting", "Up to date":
+		case StatusCompleted, StatusStopped, StatusWaiting, StatusUpToDate:
 			return false
 		}
 	}
-	continuing := prior.State == "Running" || prior.State == "Waiting"
-	newExecution := !continuing && (p.State == "Waiting" || len(steps) != 0 && p.State != "" && e.running[id] <= 1)
-	if p.State == "Up to date" || newExecution {
+	continuing := prior.State == StatusRunning || prior.State == StatusWaiting
+	newExecution := !continuing && (p.State == StatusWaiting || len(steps) != 0 && p.State != "" && e.running[id] <= 1)
+	if p.State == StatusUpToDate || newExecution {
 		for _, step := range prior.Steps {
 			e.stepBytes -= step.size()
 		}
@@ -294,30 +294,30 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 		p = prior
 	}
 	p.failure = prior.failure
-	if (p.State == "Completed" || p.State == "Stopped") && prior.failure != "" {
-		p.State, p.Detail = "Failed", prior.failure
+	if (p.State == StatusCompleted || p.State == StatusStopped) && prior.failure != "" {
+		p.State, p.Detail = StatusFailed, prior.failure
 	}
-	if p.Address == "" && p.State != "Waiting" {
+	if p.Address == "" && p.State != StatusWaiting {
 		p.Address = prior.Address
 	}
 	if len(steps) == 0 {
 		switch prior.State {
-		case "Timed out":
+		case StatusTimedOut:
 			return false
-		case "Ready":
-			if p.State == "Completed" {
+		case StatusReady:
+			if p.State == StatusCompleted {
 				return false
 			}
-		case "Failed":
-			if p.State == "Failed" || p.State == "Completed" || p.State == "Stopped" {
+		case StatusFailed:
+			if p.State == StatusFailed || p.State == StatusCompleted || p.State == StatusStopped {
 				return false
 			}
 		}
 	}
-	if prior.State == "Starting" && p.State == "Failed" {
+	if prior.State == StatusStarting && p.State == StatusFailed {
 		p.Detail = "Exited before readiness"
 	}
-	if p.State == "Blocked" {
+	if p.State == StatusBlocked {
 		dependency := p.Detail
 		if dependency == "" {
 			dependency = strings.TrimPrefix(prior.Detail, "Waiting for ")
@@ -346,17 +346,17 @@ func (e *engine) record(id string, p progress, steps ...commandStep) bool {
 func (e *engine) State(name, state, detail string) {
 	switch state {
 	case "waiting":
-		e.update(name, progress{State: "Waiting", Detail: "Waiting for " + detail})
+		e.update(name, progress{State: StatusWaiting, Detail: "Waiting for " + detail})
 	case "blocked":
-		e.update(name, progress{State: "Blocked", Detail: detail})
+		e.update(name, progress{State: StatusBlocked, Detail: detail})
 	case "stopped":
-		e.update(name, progress{State: "Stopped"})
+		e.update(name, progress{State: StatusStopped})
 	case "up-to-date":
-		e.update(name, progress{State: "Up to date", Detail: detail})
+		e.update(name, progress{State: StatusUpToDate, Detail: detail})
 	case "completed":
-		e.update(name, progress{State: "Completed"})
+		e.update(name, progress{State: StatusCompleted})
 	case "failed":
-		e.update(name, progress{State: "Failed", Detail: detail})
+		e.update(name, progress{State: StatusFailed, Detail: detail})
 	}
 }
 

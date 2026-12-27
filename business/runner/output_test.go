@@ -55,7 +55,7 @@ func TestIgnoredFailureRequiresMatchingTaskSuccess(t *testing.T) {
 		{"Completed", "current", "killed", false},
 	} {
 		term.Reason = tc.reason
-		p := progress{State: tc.state, run: tc.run}
+		p := progress{State: Status(tc.state), run: tc.run}
 		if got := p.commandResult(term, false); got.Ignored != tc.ignored {
 			t.Fatalf("%+v: got %+v", tc, got)
 		}

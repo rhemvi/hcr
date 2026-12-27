@@ -63,7 +63,7 @@ func machineRow(t testing.TB, s *runner.Service, machine, task, status string) r
 			t.Fatal(err)
 		}
 		for _, row := range rows {
-			if row.Machine == machine && row.ID == task && row.Status == status {
+			if row.Machine == machine && row.ID == task && row.Status == runner.Status(status) {
 				return row
 			}
 		}

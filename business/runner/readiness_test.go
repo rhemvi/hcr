@@ -24,9 +24,9 @@ func TestHTTPReadiness(t *testing.T) {
 		status int
 		want   bool
 	}{{"/", 200, false}, {"/", 204, true}, {"/redirect", 204, false}} {
-		got, err := httpReady(t.Context(), &ast.Ready{HTTP: srv.URL + tc.path, Status: tc.status})
-		if err != nil || got != tc.want {
-			t.Errorf("%+v: %v %v", tc, got, err)
+		err := httpReady(t.Context(), &ast.Ready{HTTP: srv.URL + tc.path, Status: tc.status})
+		if (err == nil) != tc.want {
+			t.Errorf("%+v: %v", tc, err)
 		}
 	}
 }

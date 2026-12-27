@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/go-task/task/v3"
@@ -33,7 +31,16 @@ const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
   hcr TASK                Run in this terminal without Herdr Core
   hcr TASK --detach       Submit to Herdr Core, including readiness checks
   hcr run TASK            Run a task named like an HCR command
-  hcr ls                  Show active tasks on this and connected machines
+  hcr ls [--json]         Show active tasks and machine availability
+  hcr logs TASK|ADDRESS [--tail N] [-f]
+                          Print retained output or follow a run
+  hcr doctor [--on HOST]  Check the Taskfile, Core and remote HCR
+  hcr project add --on HOST [DIR]
+                          Register a project from a remote machine
+  hcr project ls [--on HOST]
+                          List registered remote projects
+  hcr project remove --on HOST [DIR]
+                          Forget a remote project without stopping its tasks
   hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
   hcr kill TASK|ADDRESS   Stop an owned task
   hcr restart TASK|ADDRESS
@@ -57,6 +64,7 @@ type options struct {
 	detach  bool
 	all     bool
 	clean   bool
+	flags   *pflag.FlagSet
 }
 
 func parse(argv []string, out io.Writer) (options, error) {
@@ -79,6 +87,7 @@ func parse(argv []string, out io.Writer) (options, error) {
 			fs.BoolVar(&o.clean, "clean", false, "Clear finished history after shutdown (kill-all only)")
 		},
 	})
+	o.flags = flags
 	if err == nil && o.on != "" {
 		o.forward, err = remoteArgs(argv, flags)
 	}
@@ -89,8 +98,26 @@ func parse(argv []string, out io.Writer) (options, error) {
 }
 
 func runCLI(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
-	if len(argv) > 0 && argv[0] == runner.RemoteProtocol {
-		return receiveRemote(ctx, argv[1:], binary)
+	if len(argv) > 0 {
+		switch argv[0] {
+		case runner.RemoteProtocol:
+			return receiveRemote(ctx, argv[1:], binary)
+		case discoverProtocol:
+			return receiveDiscovery(ctx, argv[1:], os.Stdout)
+		case doctorProtocol:
+			return receiveDoctor(ctx, argv[1:], os.Stdout)
+		case "doctor":
+			return doctorCLI(ctx, argv[1:], connect, os.Stdout)
+		case "project":
+			return projectCLI(ctx, argv[1:], connect, os.Stdout)
+		}
+		command, args := scopedCommand(argv)
+		switch command {
+		case "logs":
+			return logsCLI(ctx, args, connect, os.Stdout)
+		case "ls":
+			return listCLI(ctx, args, connect, os.Stdout, os.Stderr)
+		}
 	}
 	o, err := parse(argv, os.Stdout)
 	if err != nil {
@@ -135,15 +162,9 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	if o.clean && action != "kill-all" {
 		return errors.New("--clean is only valid with kill-all")
 	}
-	switch action {
-	case "clean-history":
-		invalidScope := len(in.Args) > 2 || len(in.Args) == 2 && (o.all || in.Args[1] == "")
-		if invalidScope || o.detach || in.Watch || len(in.Extra) != 0 {
-			return errors.New("usage: hcr clean-history [TASK | --all]")
-		}
-	case "kill-all":
-		if len(in.Args) != 1 || o.detach || in.Watch || len(in.Extra) != 0 {
-			return errors.New("usage: hcr kill-all [--clean]")
+	if action != "" {
+		if err := o.validateLifecycle(action); err != nil {
+			return err
 		}
 	}
 	openDashboard := len(in.Args) == 0 && !in.Status && !in.Watch
@@ -214,98 +235,4 @@ func runLocal(ctx context.Context, in *taskcli.Invocation, explicit bool) error 
 		return fmt.Errorf("task: %q declares ready and requires managed execution. Run `hcr %s --detach` or start it from the dashboard", ready.Task, targets)
 	}
 	return interp.ExitStatus(in.Report(err))
-}
-
-func lifecycle(ctx context.Context, s *runner.Service, o options, input *os.File, out io.Writer) error {
-	args := o.inv.Args
-	action := args[0]
-	switch action {
-	case "clean-history":
-		scope := runner.HistoryScope{Root: s.Root(), All: o.all}
-		if len(args) == 2 {
-			scope.Task = args[1]
-		}
-		cleaned, err := s.CleanHistory(ctx, scope)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(out, historyMessage(cleaned))
-		return nil
-	case "ls", "down":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: hcr %s", action)
-		}
-	case "attach", "kill", "restart":
-		if len(args) != 2 {
-			return fmt.Errorf("usage: hcr %s TASK", action)
-		}
-	}
-	switch action {
-	case "ls":
-		rows, err := s.List(ctx)
-		if err != nil {
-			return err
-		}
-		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "PROJECT\tTASK\tTERMINAL\tSTATE")
-		for _, row := range rows {
-			if row.Live || row.Pending {
-				fmt.Fprintf(w, "%q\t%q\t%s\t%s\n", row.Root, row.ID, row.ControlAddress(), row.Status)
-			}
-		}
-		return w.Flush()
-	case "down":
-		return s.Down(ctx)
-	case "kill-all":
-		plan, err := s.Plan(ctx, true)
-		if err != nil {
-			return err
-		}
-		if plan.Empty() {
-			fmt.Fprintln(out, "Nothing to stop.")
-			if !o.clean {
-				return nil
-			}
-		}
-		plan.Preview(out)
-		switch {
-		case plan.Empty():
-			fmt.Fprint(out, "Clear finished HCR history and logs across all local projects? [y/N] ")
-		case o.clean:
-			fmt.Fprint(out, "Stop these HCR runs and clear history and logs across all local projects? [y/N] ")
-		default:
-			fmt.Fprint(out, "Stop these HCR runs across all local projects? [y/N] ")
-		}
-		answer := bufio.NewScanner(input)
-		if !answer.Scan() {
-			return answer.Err()
-		}
-		switch strings.ToLower(strings.TrimSpace(answer.Text())) {
-		case "y", "yes":
-			if !o.clean {
-				return s.Shutdown(ctx, plan)
-			}
-			cleaned, err := s.ShutdownAndClean(ctx, plan)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(out, historyMessage(cleaned))
-			return nil
-		default:
-			fmt.Fprintln(out, "Cancelled.")
-			return nil
-		}
-	}
-	row, err := s.Find(ctx, args[1])
-	if err != nil {
-		return err
-	}
-	switch action {
-	case "attach":
-		return s.Attach(ctx, row, input, out)
-	case "restart":
-		return s.Restart(ctx, row)
-	default:
-		return s.Stop(ctx, row)
-	}
 }

@@ -167,7 +167,7 @@ func (q qaCore) wait(t testing.TB, address string, success bool) {
 func qaRow(t *testing.T, s *runner.Service, task, status string) runner.Row {
 	t.Helper()
 	row, err := s.Find(t.Context(), task)
-	if err != nil || row.Status != status {
+	if err != nil || row.Status != runner.Status(status) {
 		t.Fatalf("%s: expected %s, got %+v: %v", task, status, row, err)
 	}
 	return row

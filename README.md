@@ -101,7 +101,7 @@ Core uses `machine.exec` to invoke remote HCR with the supplied arguments. The r
 
 `--on` requires `--detach` for launches. A successful submission means Core accepted the run. The job can still fail later. If submission times out or the connection drops, check `hcr ls` before retrying.
 
-Open `hcr` locally. **All** and **Remote** show remote tasks grouped by machine and project while they run, start or wait for dependencies, including tasks launched directly on that machine. HCR does not scan remote projects. Groups disappear when their last active task finishes or the machine disconnects.
+Open `hcr` locally. **All** and **Remote** show remote tasks grouped by machine and project while they run, start or wait for dependencies, including tasks launched directly on that machine. By default, groups disappear when their last active task finishes or the machine disconnects. HCR does not scan remote directories.
 
 Press `Enter` for live output, `a` to interact and `Ctrl+]` to return to the dashboard. Use `s` to stop a task or cancel a waiting run. Press `R` to restart a primary task from its project’s default Taskfile. Restart uses the task name and current defaults. It does not replay the original arguments. From the CLI, use the active task address shown by `hcr ls`.
 
@@ -114,6 +114,21 @@ hcr kill mini/t12
 
 Foreground execution, project shutdown, `kill-all` and history cleanup stay local.
 
+### Register a remote project
+
+Register a path to see idle tasks and the most recent finished results, not just active tasks. Both machines need a build with project discovery support.
+
+```sh
+hcr project add --on mini /srv/payments
+hcr project ls
+hcr project ls --on mini
+hcr project remove --on mini /srv/payments
+```
+
+`add` reads the remote project's public tasks without running its commands. Relative paths start at the remote home directory. HCR stores the canonical path and Core machine ID in the local Core session. A machine rename keeps the registration; reusing the alias for another machine does not transfer it.
+
+On a connected machine, select a registered task in **All** or **Remote**. Press `s` to start it with the remote defaults or `Enter` to inspect retained output. HCR periodically refreshes task definitions. Removing a registration does not stop running tasks or erase their logs. Use the absolute path from `project ls` if you registered multiple projects on one machine. Use the listed machine ID instead of the alias to remove an orphaned registration.
+
 ## Dashboard
 
 Task cards update when Core reports a terminal or task progress change, including runs started from another shell. If Core disconnects, the dashboard marks the cards stale and refreshes them automatically when it reconnects.
@@ -123,18 +138,21 @@ Use `Tab` and `Shift+Tab` to switch views:
 - **All** shows the current project first, followed by active tasks from other projects on this PC and connected machines.
 - **Project** shows the current project’s tasks, including idle and finished tasks.
 - **This PC** shows running and pending tasks across all projects on this computer.
-- **Remote** lists registered machines and their connection states above running and pending tasks grouped by machine and project. Use `PgUp` and `PgDn` to browse up to five machines per page without moving the selected task. On shorter screens, fewer machines fit.
+- **Remote** lists machines and their connection states, active remote tasks and tasks from registered paths. Use `PgUp` and `PgDn` to browse up to five machines per page without moving the selected task. On shorter screens, fewer machines fit.
 
 You can use **This PC** and **Remote** from any directory, even without a Taskfile.
 
 | Key | Action |
 | --- | --- |
 | Arrow keys or `h` `j` `k` `l` | Select a task. The footer shows its name, directory and description. |
-| `s` | Start a local task or stop the selected running or pending task. |
+| `/` on cards | Filter by task name or description. |
+| `m` / `p` | Filter by machine (`local` or a remote name) / project path. |
+| `s` | Start a local or registered remote task, or stop the selected running or pending task. |
 | `R` | Restart a local task or an active remote primary task. |
 | `Enter` / `Esc` | Open the selected task’s logs / return to the cards. |
 | `↑` `↓` or `k` `j` | Scroll logs. Scrolling up pauses the view, not the process. |
-| `g` / `G` | Jump to the top / resume following live output. |
+| `/` in logs | Pause and search output. `n` / `N` jump to the next / previous match. |
+| `g` / `G` | Jump to the top / clear log search and resume following live output. |
 | `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
 | `d` | Review and confirm stopping the current project in All or Project. |
 | `c` | Clear the selected task’s finished history from its card or logs. |
@@ -142,7 +160,9 @@ You can use **This PC** and **Remote** from any directory, even without a Taskfi
 | `?` | Show keyboard shortcuts from cards or logs. Scroll with ↑/↓ and close with `Esc` or `?`. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
 
-**`d` and `C` act on the project where you opened HCR**, even if you selected a card from another project. Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in This PC and Remote. To preview and confirm a shutdown across all local projects, use `hcr kill-all`.
+Filters combine and ignore case. Press `Enter` to apply, `Ctrl+U` to erase the query or `Esc` to cancel editing. Press `Esc` on the cards to clear filters. The dashboard shows uptime for running commands and duration for finished commands when Core provides timestamps.
+
+**`d` and `C` act on the project where you opened HCR.** Check the project path, then press `Enter` to confirm or `Esc` to cancel. Both shortcuts are disabled in This PC and Remote, with filters applied, or when a remote task is selected. To preview and confirm a shutdown across all local projects, use `hcr kill-all`.
 
 Starting and stopping turn the card yellow immediately. HCR ignores repeat requests until Core confirms the change. Running and ready tasks are green, failed tasks are red, and idle or stopped tasks are gray.
 
@@ -166,9 +186,26 @@ hcr clean-history --all             # All local HCR projects in this Core sessio
 
 The CLI commands above and the dashboard’s single-task `c` shortcut remove finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
 
-`C` targets the project where you opened the dashboard, even if another project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
+`C` targets the project where you opened the dashboard, even if another local project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
 
 To **stop all local HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
+
+## Inspect tasks from the shell
+
+```sh
+hcr ls --json
+hcr logs api --tail 200
+hcr logs t7 --follow
+hcr logs mini/t7 -f
+hcr doctor
+hcr doctor --on mini
+```
+
+`ls` shows active tasks only. Text output warns on stderr when a machine is unavailable or its results are incomplete. JSON has `tasks` and `machines` arrays. A task includes `machine` (empty for local), `project`, `task`, `terminal`, `state` and, when available, `created_ms`. Check each machine's `state` and `partial` before assuming that no tasks are running.
+
+`logs` prints retained output across commands without attaching. Use a task name in the current project, `-d DIR` for another local project, or a terminal address. `--tail N` limits the initial output across commands; `--tail 0 -f` follows new output only. `Ctrl+C` ends following without stopping the task.
+
+`doctor` checks the current Taskfile if present, the Core socket and remote HCR compatibility. `--on` limits the remote checks to one machine. Diagnostics do not install or start Core. A failed check returns a nonzero exit code.
 
 ## Command line
 
@@ -244,7 +281,7 @@ Choose one strategy:
 | `ready: {cmd: 'pg_isready'}` | A probe exits zero in the service’s working directory and environment. |
 | `ready: {tcp: '127.0.0.1:5432'}` | A TCP connection succeeds. |
 | `ready: {http: 'http://127.0.0.1:8080/health', status: 200}` | An HTTP GET returns the expected status (default `200`). |
-| `ready: {log: 'accepting connections'}` | Recent terminal output contains the text. |
+| `ready: {log: 'accepting connections'}` | Core's retained terminal output contains the text. |
 | `ready: {started: true}` | Core reports the process live, without an application-level check. |
 
 If separate runs request the same service in one project during startup, only one runs its preparation commands. The others wait for readiness. If startup fails, their dependents stay blocked. A later run can retry.
@@ -259,7 +296,7 @@ A coordinator loads the Taskfile once per run. It records progress and command r
 
 Parallel calls to the same job run in separate terminals, even when they have the same task name. Task's `run: always` (the default), `when_changed` and `once` decide which calls execute. Use the terminal addresses in `hcr ls` to attach to or stop individual calls. Services with `ready` still reuse an existing live instance.
 
-HCR reads each terminal’s screen and up to 100 lines of history. It keeps references to up to 64 recent commands per task, subject to Core’s document size and retention limits. Older runs without command metadata show the last terminal’s output. Task’s `silent` and secret masking apply to announcements, not to what a program prints.
+Dashboard text snapshots include the terminal screen and up to 100 lines of history. `hcr logs` and log readiness checks use all scrollback still retained by Core. HCR keeps references to up to 64 recent commands per task, subject to Core’s document size and retention limits. Older runs without command metadata show the last terminal’s output. Task’s `silent` and secret masking apply to announcements, not to what a program prints.
 
 HCR connects directly to Core’s private Unix socket. `HC_SOCKET` overrides the socket setting in Core’s `config.toml`. Otherwise HCR uses the session selected by `HC_SESSION` (default `default`).
 

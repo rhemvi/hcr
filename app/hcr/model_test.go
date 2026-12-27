@@ -49,9 +49,9 @@ func (s *tasks) Watch(ctx context.Context, refresh func()) error {
 	return ctx.Err()
 }
 
-func (s *tasks) Overview(ctx context.Context) ([]runner.Row, []runner.MachineStatus, error) {
+func (s *tasks) Inventory(ctx context.Context) (runner.Inventory, error) {
 	s.listCtx = ctx
-	return slices.Clone(s.rows), s.machines, s.listErr
+	return runner.Inventory{Rows: slices.Clone(s.rows), Machines: s.machines}, s.listErr
 }
 
 func (s *tasks) ReadHistory(ctx context.Context, row runner.Row, previous []runner.Step) ([]runner.Step, int) {
@@ -104,7 +104,13 @@ func (s *tasks) Attach(ctx context.Context, row runner.Row, input *os.File, outp
 
 func loadRows(m *dashboard) {
 	m.watchCtx, m.cancelWatch = context.WithCancel(m.ctx)
-	m.Update(m.refresh()())
+	msg := m.refresh()().(listed)
+	if fetch := msg.inventory.Remotes; fetch != nil {
+		rows, machines, err := fetch(m.watchCtx)
+		msg.inventory.Rows = append(msg.inventory.Rows, rows...)
+		msg.inventory.Machines, msg.inventory.Remotes, msg.err = machines, nil, err
+	}
+	m.Update(msg)
 }
 
 func setup(s *tasks) *dashboard {
@@ -589,7 +595,7 @@ func TestWaitingAndTaskStates(t *testing.T) {
 	s := &tasks{rows: []runner.Row{web}}
 	m := setup(s)
 	for _, state := range []string{"Not started", "Starting", "Running", "Ready", "Completed", "Failed", "Timed out", "Blocked", "Stopped"} {
-		s.rows[0].Status = state
+		s.rows[0].Status = runner.Status(state)
 		s.rows[0].Live = state == "Starting" || state == "Running" || state == "Ready"
 		m.Update(m.key("r")())
 		if !strings.Contains(m.View().Content, state) {

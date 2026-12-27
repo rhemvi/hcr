@@ -92,12 +92,12 @@ func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, err
 		}
 		step := doc.Tasks[id]
 		switch step.State {
-		case "Ready":
+		case StatusReady:
 			if joined {
 				return step.Address, nil
 			}
 			return "", nil
-		case "", "Waiting", "Running", "Starting":
+		case "", StatusWaiting, StatusRunning, StatusStarting:
 		default:
 			active = false
 		}
@@ -108,7 +108,7 @@ func (e *engine) joinStartup(ctx context.Context, owner, id string) (string, err
 			return "", nil
 		}
 		if !joined {
-			e.update(id, progress{State: "Waiting", Detail: "Waiting for service startup", Joining: true})
+			e.update(id, progress{State: StatusWaiting, Detail: "Waiting for service startup", Joining: true})
 			joined = true
 		}
 		if err := w.wait(ctx); err != nil {

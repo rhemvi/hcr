@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-task/task/v3"
-	"github.com/go-task/task/v3/taskfile/ast"
 	"github.com/rhemvi/hcr/foundation/core"
 	"mvdan.cc/sh/v3/interp"
 )
@@ -49,7 +46,7 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 	if created {
 		term, err = e.spawn(ctx, cmd, application)
 		if err != nil {
-			e.update(cmd.Task, progress{State: "Failed", Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
+			e.update(cmd.Task, progress{State: StatusFailed, Detail: "Could not start command"}, commandStep{Announcement: cmd.Announcement})
 			return err
 		}
 		created = term.Labels[runLabel] == e.run
@@ -59,26 +56,24 @@ func (e *engine) Execute(ctx context.Context, cmd task.Command) error {
 		steps = []commandStep{{Announcement: cmd.Announcement, Address: term.Address, IgnoreError: cmd.IgnoreError}}
 	}
 	if cmd.Ready != nil {
-		e.update(cmd.Task, progress{State: "Starting", Address: term.Address, Detail: "Checking readiness"}, steps...)
-		err = e.awaitReady(ctx, term, cmd)
+		e.update(cmd.Task, progress{State: StatusStarting, Address: term.Address, Detail: "Checking readiness"}, steps...)
+		check := readinessProbe{engine: e, cmd: cmd}
+		err = check.awaitReady(ctx, term)
 		if err == nil {
-			e.update(cmd.Task, progress{State: "Ready", Address: term.Address})
+			e.update(cmd.Task, progress{State: StatusReady, Address: term.Address})
 			return nil
 		}
 		if created {
 			err = errors.Join(err, e.cleanup(term.Address))
 		}
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			detail := fmt.Sprintf("Readiness check timed out after %s", cmd.Ready.Timeout)
-			if cmd.Ready.TCP != "" {
-				detail += " · TCP " + cmd.Ready.TCP
-			}
-			e.update(cmd.Task, progress{State: "Timed out", Address: term.Address, Detail: detail})
+		if errors.Is(err, errReadinessTimeout) && ctx.Err() == nil {
+			detail := check.timeoutDetail()
+			e.update(cmd.Task, progress{State: StatusTimedOut, Address: term.Address, Detail: detail})
 			return fmt.Errorf("%s: %s: %w", cmd.Task, detail, err)
 		}
 		return err
 	}
-	e.update(cmd.Task, progress{State: "Running", Address: term.Address}, steps...)
+	e.update(cmd.Task, progress{State: StatusRunning, Address: term.Address}, steps...)
 	err = e.follow(ctx, term, cmd.Stdout)
 	if ctx.Err() != nil && created {
 		return errors.Join(ctx.Err(), e.cleanup(term.Address))
@@ -147,100 +142,4 @@ func (e *engine) follow(ctx context.Context, t core.Terminal, out io.Writer) err
 		}
 	}
 	return exitError(t)
-}
-
-func (e *engine) awaitReady(parent context.Context, t core.Terminal, cmd task.Command) error {
-	ctx, cancel := context.WithTimeout(parent, cmd.Ready.Timeout)
-	defer cancel()
-	ended := make(chan error, 1)
-	go func() {
-		err := e.wait(ctx, t)
-		if err == nil {
-			err = errors.New("process exited before readiness")
-		}
-		ended <- err
-		cancel()
-	}()
-	for {
-		ok, err := e.check(ctx, t.Address, cmd)
-		if ctx.Err() != nil {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if ok {
-			current, err := e.client.Get(ctx, t.Address)
-			if ctx.Err() != nil {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			if current.State != "live" {
-				return fmt.Errorf("%s exited before readiness", cmd.Task)
-			}
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(cmd.Ready.Interval):
-			continue
-		}
-		break
-	}
-	if err := context.Cause(ctx); err != context.Canceled || parent.Err() != nil {
-		return err
-	}
-	return fmt.Errorf("%s ended before readiness: %w", cmd.Task, <-ended)
-}
-
-func (e *engine) check(ctx context.Context, address string, cmd task.Command) (bool, error) {
-	r := cmd.Ready
-	switch {
-	case r.Started:
-		return true, nil
-	case r.TCP != "":
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", r.TCP)
-		if err != nil {
-			return false, nil
-		}
-		conn.Close()
-		return true, nil
-	case r.HTTP != "":
-		return httpReady(ctx, r)
-	case r.Log != "":
-		text, err := e.client.Read(ctx, address)
-		return strings.Contains(text, r.Log), err
-	case r.Cmd != "":
-		cmd.Script = r.Cmd
-		t, err := e.spawn(ctx, cmd, probe)
-		if err != nil {
-			return false, err
-		}
-		err = e.wait(ctx, t)
-		if ctx.Err() != nil {
-			return false, errors.Join(ctx.Err(), e.cleanup(t.Address))
-		}
-		if _, failed := errors.AsType[interp.ExitStatus](err); failed {
-			return false, nil
-		}
-		return err == nil, err
-	default:
-		return false, errors.New("no readiness strategy configured")
-	}
-}
-
-func httpReady(ctx context.Context, r *ast.Ready) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.HTTP, nil)
-	if err != nil {
-		return false, err
-	}
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false, nil
-	}
-	resp.Body.Close()
-	return resp.StatusCode == r.Status, nil
 }

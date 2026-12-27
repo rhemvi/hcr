@@ -20,7 +20,7 @@ func TestStatus(t *testing.T) {
 		{core.Terminal{Address: "t1", Reason: "server_stop"}, "Failed"},
 		{core.Terminal{Address: "t1", Signal: &signal}, "Failed"},
 	} {
-		if got := status(tc.terminal); got != tc.want {
+		if got := status(tc.terminal); got != Status(tc.want) {
 			t.Errorf("%+v: got %q, want %q", tc.terminal, got, tc.want)
 		}
 	}

@@ -48,8 +48,13 @@ func BenchmarkTaskList(b *testing.B) {
 					if err != nil {
 						return
 					}
-					_, _ = bufio.NewReader(c).ReadBytes('\n')
-					_, _ = c.Write(response)
+					request, _ := bufio.NewReader(c).ReadBytes('\n')
+					var rpc struct{ Method string }
+					if json.Unmarshal(request, &rpc) == nil && rpc.Method == "doc.get" {
+						_, _ = c.Write([]byte("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"value\":null,\"version\":0}}\n"))
+					} else {
+						_, _ = c.Write(response)
+					}
 					c.Close()
 				}
 			}()

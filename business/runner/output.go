@@ -30,11 +30,11 @@ func terminalDetail(t core.Terminal) string {
 }
 
 func (p progress) ignoredFailure(t core.Terminal, ignoreError bool) bool {
-	return (ignoreError || p.State == "Completed") && p.run == t.Labels[runLabel] && t.ExitCode != nil && *t.ExitCode != 0 && status(t) == "Failed"
+	return (ignoreError || p.State == StatusCompleted) && p.run == t.Labels[runLabel] && t.ExitCode != nil && *t.ExitCode != 0 && status(t) == StatusFailed
 }
 
 func (p progress) commandResult(t core.Terminal, ignoreError bool) Step {
-	return Step{Address: t.Address, Status: status(t), Detail: terminalDetail(t), Ignored: p.ignoredFailure(t, ignoreError)}
+	return Step{Address: t.Address, Status: string(status(t)), Detail: terminalDetail(t), Ignored: p.ignoredFailure(t, ignoreError)}
 }
 
 func matchesExecution(t core.Terminal, root, id, run string) bool {

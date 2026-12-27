@@ -135,10 +135,19 @@ func (c Client) Label(ctx context.Context, address string, labels map[string]str
 }
 
 func (c Client) Read(ctx context.Context, address string) (string, error) {
+	return c.read(ctx, address, 100)
+}
+
+// ReadHistory requests all retained scrollback in addition to the current screen.
+func (c Client) ReadHistory(ctx context.Context, address string) (string, error) {
+	return c.read(ctx, address, 1<<31-1)
+}
+
+func (c Client) read(ctx context.Context, address string, lines int) (string, error) {
 	params := struct {
 		Terminal string `json:"terminal"`
 		Lines    int    `json:"lines"`
-	}{Terminal: address, Lines: 100}
+	}{Terminal: address, Lines: lines}
 	type result struct {
 		Text *string `json:"text"`
 	}
