@@ -6,8 +6,7 @@
 
 Run and manage development tasks across repositories, directories, and Git worktrees. Close your terminal, switch projects, or start a new session — your tasks keep running and remain accessible from anywhere.
 
-> [!IMPORTANT]
-> **HCR is under heavy development.** Commands and behavior may change between [nightly builds](https://github.com/rhemvi/hcr/releases/tag/nightly). We’ll publish the first versioned release once HCR stabilizes.
+[HCR v0.1.0](https://github.com/rhemvi/hcr/releases/tag/v0.1.0) is the first official release. Commands may change before v1.0. For the latest development changes, try a [nightly build](https://github.com/rhemvi/hcr/releases/tag/nightly).
 
 ![HCR dashboard showing local storefront and payments tasks alongside analytics services on the remote machine mini, with mini/t2 selected](.github/dashboard.png)
 
@@ -25,16 +24,16 @@ The dashboard shows HCR-managed tasks in your Core session and active HCR tasks 
 
 ## Install
 
-### 1. Install the HCR nightly build
+### 1. Install HCR v0.1.0
 
-Download the archive for your platform and `checksums.txt` from the [nightly release](https://github.com/rhemvi/hcr/releases/tag/nightly). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
+Download the archive for your platform and `checksums.txt` from the [v0.1.0 release](https://github.com/rhemvi/hcr/releases/tag/v0.1.0). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
 
 For example, on Linux amd64, run these commands in an empty directory:
 
 ```sh
-nightly=https://github.com/rhemvi/hcr/releases/download/nightly
-curl -fLO "$nightly/hcr_linux_amd64.tar.gz" &&
-  curl -fLO "$nightly/checksums.txt" &&
+release=https://github.com/rhemvi/hcr/releases/download/v0.1.0
+curl -fLO "$release/hcr_linux_amd64.tar.gz" &&
+  curl -fLO "$release/checksums.txt" &&
   sha256sum --check --ignore-missing checksums.txt &&
   tar -xzf hcr_linux_amd64.tar.gz hcr &&
   install -Dm755 hcr "$HOME/.local/bin/hcr"
@@ -359,11 +358,11 @@ Pushes to `master` and new version tags share one release workflow. After CI pas
 
 For `master`, the job updates the rolling `nightly` prerelease only if the commit is still at the tip of the branch. For a version tag, [GoReleaser](https://github.com/goreleaser/goreleaser) publishes the archives and SHA-256 checksums with a changelog.
 
-Once HCR stabilizes, maintainers can publish a versioned release by pushing a `vMAJOR.MINOR.PATCH` tag on the commit to release:
+Maintainers publish versioned releases by pushing a new `vMAJOR.MINOR.PATCH` tag. For example, to publish a patch release from the current commit, run
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag -a v0.1.1 -m "HCR v0.1.1"
+git push origin v0.1.1
 ```
 
 To try packaging locally without publishing, run `GOWORK=off goreleaser release --snapshot --clean`. The archives appear in `dist/`.
