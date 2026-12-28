@@ -13,6 +13,7 @@ import (
 	"github.com/go-task/task/v3/args"
 	taskcli "github.com/go-task/task/v3/cli"
 	"github.com/go-task/task/v3/taskfile"
+	"github.com/go-task/task/v3/taskfile/ast"
 )
 
 type Project struct {
@@ -69,10 +70,17 @@ func (p *Project) ReadStdin(input io.Reader) error {
 	return nil
 }
 
+var ErrDetachedStatus = errors.New("--status cannot be combined with --detach")
+
+type Target struct {
+	Name         string
+	WatchIgnored bool
+}
+
 // ValidateTargets identifies a single parent even when its first command is another task.
-func (p Project) ValidateTargets(ctx context.Context, in *taskcli.Invocation) (string, error) {
+func (p Project) ValidateTargets(ctx context.Context, in *taskcli.Invocation) (Target, error) {
 	if in.Status {
-		return "", nil
+		return Target{}, ErrDetachedStatus
 	}
 	opts := taskcli.Options{}
 	if p.StdinTaskfile != nil {
@@ -81,29 +89,86 @@ func (p Project) ValidateTargets(ctx context.Context, in *taskcli.Invocation) (s
 	executor := in.Executor(opts)
 	if err := executor.SetupLocal(ctx); err != nil {
 		if errors.Is(err, taskfile.ErrRemoteTaskfile) {
-			return "", nil
+			return Target{WatchIgnored: in.Watch}, nil
 		}
-		return "", err
+		return Target{}, err
 	}
+	calls := managedCalls(executor, in)
+	if err := executor.ValidateCalls(calls...); err != nil {
+		return Target{}, err
+	}
+	return managedTarget(executor, calls)
+}
+
+func managedCalls(executor *task.Executor, in *taskcli.Invocation) []*task.Call {
 	calls, globals := args.Parse(in.Args...)
 	if len(calls) == 0 {
 		calls = []*task.Call{{Task: "default"}}
 	}
 	executor.Taskfile.Vars.Merge(globals, nil)
-	if err := executor.ValidateCalls(calls...); err != nil {
-		return "", err
+	return calls
+}
+
+// Task only enters its watch loop for top-level calls.
+func managedTarget(executor *task.Executor, calls []*task.Call) (Target, error) {
+	result := Target{WatchIgnored: executor.Watch}
+	for _, call := range calls {
+		target, err := executor.GetTask(call)
+		if err != nil {
+			return Target{}, err
+		}
+		if target.Watch {
+			result.WatchIgnored = true
+		}
+		if len(calls) == 1 {
+			result.Name = target.Task
+			if strings.Contains(result.Name, "*") {
+				result.Name = call.Task
+			}
+		}
 	}
-	if len(calls) != 1 {
-		return "", nil
+	return result, nil
+}
+
+// RunManaged disables watch on the loaded graph, including downloads deferred by SetupLocal.
+func RunManaged(ctx context.Context, in *taskcli.Invocation, opts taskcli.Options) error {
+	if in.Status {
+		return ErrDetachedStatus
 	}
-	target, err := executor.GetTask(calls[0])
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	executor := in.Executor(opts)
+	if err := executor.Setup(); err != nil {
+		return err
+	}
+	calls := managedCalls(executor, in)
+	executor.Watch = false
+	for t := range executor.Taskfile.Tasks.Values(nil) {
+		t.Watch = false
+	}
+	if err := setCLIVars(executor, in); err != nil {
+		return err
+	}
+	return executor.Run(ctx, calls...)
+}
+
+// Mirror the pinned Task CLI's unexported Invocation.calls bindings.
+func setCLIVars(executor *task.Executor, in *taskcli.Invocation) error {
+	quoted, err := args.ToQuotedString(in.Extra)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if strings.Contains(target.Task, "*") {
-		return calls[0].Task, nil
-	}
-	return target.Task, nil
+	vars := ast.NewVars()
+	vars.Set("CLI_ARGS", ast.Var{Value: quoted})
+	vars.Set("CLI_ARGS_LIST", ast.Var{Value: in.Extra})
+	vars.Set("CLI_FORCE", ast.Var{Value: in.Force || in.ForceAll})
+	vars.Set("CLI_SILENT", ast.Var{Value: in.Silent})
+	vars.Set("CLI_VERBOSE", ast.Var{Value: in.Verbose})
+	vars.Set("CLI_OFFLINE", ast.Var{Value: in.Offline})
+	vars.Set("CLI_ASSUME_YES", ast.Var{Value: in.AssumeYes})
+	executor.Taskfile.Vars.ReverseMerge(vars, nil)
+	return nil
 }
 
 // Discover never runs Taskfile shell expressions or requires a local Taskfile.

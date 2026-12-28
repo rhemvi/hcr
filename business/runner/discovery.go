@@ -109,13 +109,13 @@ func (s *Service) discoverRegistered(ctx context.Context, p RegisteredProject) (
 	return rows, nil
 }
 
-func (s *Service) startRegistered(ctx context.Context, row Row) error {
+func (s *Service) startRegistered(ctx context.Context, row Row) (Submission, error) {
 	if row.Machine == "" || !row.Registered || row.Local || !row.CanStart() || strings.HasPrefix(row.ID, "-") || strings.Contains(row.ID, "=") {
-		return fmt.Errorf("cannot start remote task %q", row.ID)
+		return Submission{}, fmt.Errorf("cannot start remote task %q", row.ID)
 	}
 	projects, err := s.registered(ctx)
 	if err != nil {
-		return err
+		return Submission{}, err
 	}
 	for _, p := range projects {
 		if p.MachineID != row.MachineID || p.Root != row.Root {
@@ -123,13 +123,12 @@ func (s *Service) startRegistered(ctx context.Context, row Row) error {
 		}
 		tasks, err := s.fetchRegistered(ctx, p)
 		if err != nil {
-			return err
+			return Submission{}, err
 		}
 		if !slices.ContainsFunc(tasks, func(t project.Definition) bool { return t.Name == row.ID }) {
-			return fmt.Errorf("task %q no longer exists in %s", row.ID, p.Root)
+			return Submission{}, fmt.Errorf("task %q no longer exists in %s", row.ID, p.Root)
 		}
-		_, err = submitRemote(ctx, s.client, row.Machine, p.Root, []string{"run", "--detach", row.ID}, row)
-		return err
+		return submitRemote(ctx, s.client, row.Machine, p.Root, []string{"run", "--detach", row.ID}, row)
 	}
-	return fmt.Errorf("project %q is no longer registered on %s", row.Root, row.Machine)
+	return Submission{}, fmt.Errorf("project %q is no longer registered on %s", row.Root, row.Machine)
 }

@@ -15,8 +15,9 @@ import (
 const RemoteProtocol = "--hcr-remote-v1"
 
 type Submission struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
+	WatchIgnored bool   `json:"watch_ignored,omitempty"`
+	Name         string `json:"name"`
+	Address      string `json:"address"`
 }
 
 func SubmitRemote(ctx context.Context, client core.Client, name, dir string, argv []string) (Submission, error) {
@@ -67,19 +68,7 @@ var (
 
 func parseSubmission(name string, result core.ExecResult) (Submission, error) {
 	if *result.Code != 0 {
-		detail := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-				return ' '
-			}
-			return r
-		}, string(result.Stderr)))
-		if strings.Contains(detail, RemoteProtocol) {
-			return Submission{}, fmt.Errorf("%s: incompatible remote hcr, update it to a build supporting %s", name, RemoteProtocol)
-		}
-		if detail == "" {
-			detail = fmt.Sprintf("hcr exited with code %d", *result.Code)
-		}
-		return Submission{}, fmt.Errorf("%s: %s", name, detail)
+		return Submission{}, remoteError(name, result, RemoteProtocol)
 	}
 	var receipt Submission
 	if err := json.Unmarshal(result.Stdout, &receipt); err != nil || !submittedRun.MatchString(receipt.Name) || !submittedAddress.MatchString(receipt.Address) {
@@ -90,16 +79,16 @@ func parseSubmission(name string, result core.ExecResult) (Submission, error) {
 }
 
 // Restart only a task declared in this project's Taskfile. A dashboard request also pins the selected run.
-func (s *Service) RestartTask(ctx context.Context, id, address, run string) (core.Terminal, error) {
+func (s *Service) RestartTask(ctx context.Context, id, address, run string) (Submission, error) {
 	row, err := s.Find(ctx, id)
 	if err != nil {
-		return core.Terminal{}, err
+		return Submission{}, err
 	}
 	if !row.Local || row.ID != id || row.Machine != "" {
-		return core.Terminal{}, fmt.Errorf("%q is not a task in %s", id, s.Root())
+		return Submission{}, fmt.Errorf("%q is not a task in %s", id, s.Root())
 	}
 	if address != "" && (!row.Live && !row.Pending || row.ControlAddress() != address || row.run != run) {
-		return core.Terminal{}, fmt.Errorf("task %q changed, refresh before restarting", id)
+		return Submission{}, fmt.Errorf("task %q changed, refresh before restarting", id)
 	}
 	return s.restart(ctx, row)
 }
@@ -110,4 +99,20 @@ func (r Row) CanRestart() bool {
 	}
 	return r.MachineID != "" && r.Instance == "" && (r.Live || r.Pending) &&
 		strings.HasPrefix(r.ControlAddress(), r.Machine+"/") && !strings.HasPrefix(r.ID, "-")
+}
+
+func remoteError(name string, result core.ExecResult, protocol string) error {
+	detail := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, string(result.Stderr)))
+	if strings.Contains(detail, protocol) {
+		return fmt.Errorf("%s: incompatible remote hcr, update it to a build supporting %s", name, protocol)
+	}
+	if detail == "" {
+		detail = fmt.Sprintf("hcr exited with code %d", *result.Code)
+	}
+	return fmt.Errorf("%s: %s", name, detail)
 }

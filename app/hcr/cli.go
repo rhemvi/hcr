@@ -26,13 +26,14 @@ var (
 )
 
 type options struct {
-	on      string
-	forward []string
-	inv     taskcli.Invocation
-	detach  bool
-	all     bool
-	clean   bool
-	flags   *pflag.FlagSet
+	operation *runner.Maintenance
+	on        string
+	forward   []string
+	inv       taskcli.Invocation
+	detach    bool
+	all       bool
+	clean     bool
+	flags     *pflag.FlagSet
 }
 
 func parse(argv []string, out io.Writer) (options, error) {
@@ -50,6 +51,18 @@ func parse(argv []string, out io.Writer) (options, error) {
 		},
 	})
 	o.flags = flags
+	if err != nil {
+		return o, err
+	}
+	if o.inv.Status && o.detach {
+		return o, project.ErrDetachedStatus
+	}
+	if o.on != "" && !o.inv.Help {
+		o.operation, err = o.maintenance(flags)
+		if err != nil || o.operation != nil {
+			return o, err
+		}
+	}
 	if err == nil && o.on != "" {
 		o.forward, err = remoteArgs(argv, flags)
 	}
@@ -110,6 +123,8 @@ func scopedCommand(argv []string) (string, []string) {
 func runCLI(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
 	if len(argv) > 0 {
 		switch argv[0] {
+		case runner.MaintenanceProtocol:
+			return receiveMaintenance(ctx, argv[1:])
 		case runner.RemoteProtocol:
 			return receiveRemote(ctx, argv[1:], binary)
 		case discoverProtocol:
@@ -164,6 +179,9 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		return errors.New("--clean is only valid with kill-all")
 	}
 	if o.on != "" {
+		if o.operation != nil {
+			return o.runMaintenance(ctx, connect, os.Stdin, os.Stdout)
+		}
 		return o.submitRemote(ctx, connect, os.Stdout)
 	}
 	if action != "" {
@@ -224,8 +242,22 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	if err != nil {
 		return err
 	}
+	printWatchNotice(t)
 	fmt.Printf("Submitted orchestration %s (%s)\n", t.Name, t.Address)
 	return nil
+}
+
+func watchNotice(receipt runner.Submission) string {
+	if receipt.WatchIgnored {
+		return "Watch ignored. Running once. Use --watch in the foreground."
+	}
+	return ""
+}
+
+func printWatchNotice(receipt runner.Submission) {
+	if message := watchNotice(receipt); message != "" {
+		fmt.Fprintln(os.Stderr, message)
+	}
 }
 
 func historyMessage(cleaned bool) string {

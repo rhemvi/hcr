@@ -14,9 +14,9 @@ func TestRemoteCommandScope(t *testing.T) {
 		"--on=", "--on --detach build", "--on=mini --on=work build --detach",
 		"--on mini", "--on mini run --detach", "--on mini build", "--on mini restart",
 		"--on mini restart a b", "--on mini restart a --detach", "--on mini restart a -- b",
-		"--on mini down --detach", "--on mini kill-all", "--on mini kill t1", "--on mini attach t1",
-		"--on mini clean-history --all", "--on mini ls", "--on mini --list", "--on mini --init",
-		"--on mini task --detach --watch", "--on mini task --detach --status",
+		"--on mini down --detach", "--on mini kill-all -d /tmp", "--on mini kill t1", "--on mini attach t1",
+		"--on mini clean-history", "--on mini ls", "--on mini --list", "--on mini --init",
+		"--on mini task --detach --status",
 		"--on mini task --detach --dry", "--on mini task --detach -t -", "--on mini task --detach --global",
 	} {
 		t.Run(command, func(t *testing.T) {

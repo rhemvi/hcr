@@ -96,7 +96,7 @@ func (q qaCore) remoteTasks(t *testing.T) {
 			t.Fatalf("expected three local commands and two active remote tasks: %v %+v", err, rows)
 		}
 		qaRow(t, local, "database", "Not started")
-		if local.Start(t.Context(), mini) == nil {
+		if _, err := local.Start(t.Context(), mini); err == nil {
 			t.Fatal("remote launch accepted")
 		}
 		q.wait(t, qaLaunch(t, local, "migrate"), true)
@@ -130,7 +130,7 @@ func (q qaCore) remoteTasks(t *testing.T) {
 		}
 		reassigned := mini
 		reassigned.MachineID = work.MachineID
-		if err := local.Restart(t.Context(), reassigned); err == nil {
+		if _, err := local.Restart(t.Context(), reassigned); err == nil {
 			t.Fatal("restart accepted a mismatched Core ID")
 		}
 		q.cli(t, local, "restart", mini.Address)
@@ -307,7 +307,7 @@ func (q qaCore) remoteTasks(t *testing.T) {
 		if err := local.Stop(t.Context(), before); err == nil {
 			t.Fatal("stale alias allowed to stop a task")
 		}
-		if err := local.Restart(t.Context(), before); err == nil {
+		if _, err := local.Restart(t.Context(), before); err == nil {
 			t.Fatal("stale alias allowed to restart a task")
 		}
 		qaRow(t, left, "db", "Running")

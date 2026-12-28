@@ -67,41 +67,41 @@ type engine struct {
 	reused    map[string]core.Terminal
 }
 
-func (s *Service) Launch(ctx context.Context, args []string) (core.Terminal, error) {
+func (s *Service) Launch(ctx context.Context, args []string) (Submission, error) {
 	in := s.project.Invocation
 	in.Args = args
 	target, err := s.project.ValidateTargets(ctx, &in)
 	if err != nil {
-		return core.Terminal{}, interp.ExitStatus(in.Report(err))
+		return Submission{}, interp.ExitStatus(in.Report(err))
 	}
 	return s.launch(ctx, args, target)
 }
 
-func (s *Service) launch(ctx context.Context, args []string, target string) (core.Terminal, error) {
+func (s *Service) launch(ctx context.Context, args []string, target project.Target) (Submission, error) {
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return core.Terminal{}, err
+		return Submission{}, err
 	}
 	run := fmt.Sprintf("hcr-run-%x", nonce)
 	in := s.project.Invocation
 	in.Args = args
 	data, err := json.Marshal(request{Run: run, Invocation: in, StdinTaskfile: s.project.StdinTaskfile})
 	if err != nil {
-		return core.Terminal{}, err
+		return Submission{}, err
 	}
 	path, ok := os.LookupEnv("PATH")
 	if !ok {
 		path = "/usr/local/bin:/usr/bin:/bin"
 	}
 	runLabels := labels(s.Root(), run, coordinator, run)
-	if target != "" {
-		runLabels[targetLabel] = target
+	if target.Name != "" {
+		runLabels[targetLabel] = target.Name
 	}
 	terminal, err := s.client.Run(ctx, core.RunParams{Argv: []string{s.binary, "__coordinate"}, CWD: s.Root(), Name: run, Labels: runLabels, Env: map[string]string{"PATH": path, "HC_SOCKET": s.client.Socket, payload: string(data)}})
 	if err != nil {
-		return terminal, fmt.Errorf("start coordinator on %s: %w; check hc server start", s.client.Socket, err)
+		return Submission{}, fmt.Errorf("start coordinator on %s: %w; check hc server start", s.client.Socket, err)
 	}
-	return terminal, nil
+	return Submission{Name: terminal.Name, Address: terminal.Address, WatchIgnored: target.WatchIgnored}, nil
 }
 
 func unpack(dst any) error {
@@ -144,7 +144,7 @@ func Coordinate(parent context.Context, client core.Client, binary string) error
 	if req.StdinTaskfile != nil {
 		opts.Stdin = strings.NewReader(*req.StdinTaskfile)
 	}
-	err := req.Invocation.Run(ctx, opts)
+	err := project.RunManaged(ctx, &req.Invocation, opts)
 	stop()
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -33,13 +33,13 @@ func TestQALifecycleSafety(t *testing.T) {
 			"version: '3'\ntasks:\n  other: {aliases: [serve], cmds: [echo]}\n",
 		} {
 			qaFile(t, s.Root(), "Taskfile.yml", replacement)
-			if err := s.Restart(t.Context(), local); err == nil {
+			if _, err := s.Restart(t.Context(), local); err == nil {
 				t.Fatalf("local restart accepted %q", replacement)
 			}
 			if _, err := other.RestartTask(t.Context(), "serve", "", ""); err == nil {
 				t.Fatalf("submission restart accepted %q", replacement)
 			}
-			if err := s.Restart(t.Context(), peer); err == nil {
+			if _, err := s.Restart(t.Context(), peer); err == nil {
 				t.Fatalf("remote restart accepted %q", replacement)
 			}
 			if !qaRow(t, s, "serve", "Ready").SameRun(local) || !machineRow(t, s, "mini", "serve", "Ready").SameRun(peer) {
@@ -47,7 +47,7 @@ func TestQALifecycleSafety(t *testing.T) {
 			}
 		}
 		qaFile(t, s.Root(), "Taskfile.yml", "version: '3'\ntasks:\n"+tasks)
-		if err := s.Restart(t.Context(), local); err != nil {
+		if _, err := s.Restart(t.Context(), local); err != nil {
 			t.Fatal(err)
 		}
 		if machineRow(t, s, "", "serve", "Ready").SameRun(local) {

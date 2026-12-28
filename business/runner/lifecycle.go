@@ -47,18 +47,17 @@ func (row Row) CanStart() bool {
 	return !row.Live && !row.Pending && (row.Local || row.Registered)
 }
 
-func (s *Service) Start(ctx context.Context, row Row) error {
+func (s *Service) Start(ctx context.Context, row Row) (Submission, error) {
 	if row.Machine != "" || row.Registered {
 		return s.startRegistered(ctx, row)
 	}
 	if row.Live || row.Pending {
-		return fmt.Errorf("%s is already active", row.ID)
+		return Submission{}, fmt.Errorf("%s is already active", row.ID)
 	}
 	if !s.localTask(row) {
-		return fmt.Errorf("start %q from its project directory", row.ID)
+		return Submission{}, fmt.Errorf("start %q from its project directory", row.ID)
 	}
-	_, err := s.launch(ctx, []string{row.ID}, row.ID)
-	return err
+	return s.Launch(ctx, []string{row.ID})
 }
 
 func (s *Service) localTask(row Row) bool {
@@ -121,38 +120,36 @@ func (row Row) matchesTask(t core.Terminal) bool {
 	return t.Labels[commandLabel] == row.ID && (t.Labels[roleLabel] == application || t.Labels[roleLabel] == "")
 }
 
-func (s *Service) Restart(ctx context.Context, row Row) error {
+func (s *Service) Restart(ctx context.Context, row Row) (Submission, error) {
 	if row.Machine != "" {
 		if !row.CanRestart() {
-			return fmt.Errorf("cannot restart %q on %s", row.ID, row.Machine)
+			return Submission{}, fmt.Errorf("cannot restart %q on %s", row.ID, row.Machine)
 		}
 		args := []string{"restart", row.ID}
 		if s.project.AssumeYesSet {
 			args = append(args, fmt.Sprintf("--yes=%t", s.project.Invocation.AssumeYes))
 		}
-		_, err := submitRemote(ctx, s.client, row.Machine, row.Root, args, row)
-		return err
+		return submitRemote(ctx, s.client, row.Machine, row.Root, args, row)
 	}
-	_, err := s.restart(ctx, row)
-	return err
+	return s.restart(ctx, row)
 }
 
-func (s *Service) restart(ctx context.Context, row Row) (core.Terminal, error) {
+func (s *Service) restart(ctx context.Context, row Row) (Submission, error) {
 	if !s.localTask(row) {
-		return core.Terminal{}, fmt.Errorf("restart %q from its project directory", row.ID)
+		return Submission{}, fmt.Errorf("restart %q from its project directory", row.ID)
 	}
 	in := s.project.Invocation
 	in.Args = []string{row.ID}
 	target, err := s.project.ValidateTargets(ctx, &in)
 	if err != nil {
-		return core.Terminal{}, fmt.Errorf("cannot restart %q: %w", row.ID, err)
+		return Submission{}, fmt.Errorf("cannot restart %q: %w", row.ID, err)
 	}
-	if target == "" || target != row.ID {
-		return core.Terminal{}, fmt.Errorf("cannot restart %q: task changed or could not be verified", row.ID)
+	if target.Name == "" || target.Name != row.ID {
+		return Submission{}, fmt.Errorf("cannot restart %q: task changed or could not be verified", row.ID)
 	}
 	if row.Live || row.Pending {
 		if err := s.Stop(ctx, row); err != nil {
-			return core.Terminal{}, err
+			return Submission{}, err
 		}
 	}
 	return s.launch(ctx, in.Args, target)

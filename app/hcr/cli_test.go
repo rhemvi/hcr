@@ -154,3 +154,78 @@ func TestDetachedInvocation(t *testing.T) {
 		t.Fatal(o)
 	}
 }
+
+func TestInvalidManagedFlagsDoNotReachCore(t *testing.T) {
+	for _, args := range [][]string{
+		{"--status", "build", "--detach"},
+		{"--detach", "--status", "build"},
+		{"--on", "desktop", "build", "--detach", "--status"},
+		{"down", "--detach"}, {"--watch", "down"}, {"down", "--force"},
+		{"down", "--parallel"}, {"down", "--on", "desktop"}, {"down", "--status"},
+		{"down", "extra"}, {"down", "--", "--on", "desktop"}, {"down", "--"},
+		{"down", "X=1"}, {"down", "--taskfile", "other.yml"},
+	} {
+		err := runCLI(t.Context(), args, func() (core.Client, error) {
+			t.Fatalf("%v reached Core", args)
+			return core.Client{}, nil
+		}, "")
+		want := "--status cannot be combined with --detach"
+		if slices.Contains(args, "down") {
+			want = "down"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	for _, args := range [][]string{{"down"}, {"-d", ".", "down"}, {"down", "--dir=."}, {"run", "down", "--detach", "--", "arg"}} {
+		if _, err := parse(args, io.Discard); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestForegroundWatch(t *testing.T) {
+	for _, argv := range [][]string{{"build", "--watch"}, {"auto"}} {
+		t.Run(argv[0], func(t *testing.T) {
+			dir := t.TempDir()
+			qaFile(t, dir, "Taskfile.yml", `version: '3'
+tasks:
+  build: {sources: [input], cmd: 'cat input > output'}
+  auto: {watch: true, sources: [input], cmd: 'cat input > output'}
+`)
+			qaFile(t, dir, "input", "first")
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			done := make(chan struct{})
+			var runErr error
+			go func() {
+				defer close(done)
+				runErr = runCLI(ctx, append([]string{"-d", dir}, argv...), func() (core.Client, error) {
+					return core.Client{}, errors.New("foreground watcher requested Core")
+				}, "")
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
+			for _, want := range []string{"first", "second"} {
+				for {
+					data, _ := os.ReadFile(filepath.Join(dir, "output"))
+					if string(data) == want {
+						break
+					}
+					if ctx.Err() != nil {
+						t.Fatalf("watch output %q, want %q", data, want)
+					}
+					if want == "second" {
+						qaFile(t, dir, "input", want)
+					}
+					select {
+					case <-done:
+						t.Fatalf("watch exited early: %v", runErr)
+					case <-time.After(150 * time.Millisecond):
+					}
+				}
+			}
+		})
+	}
+}

@@ -43,13 +43,19 @@ History:
   hcr clean-history --all                  Clear them across all local projects
   hcr kill-all --clean                     Stop all local runs and clear history
 
+Remote cleanup:
+  hcr down --on HOST -d DIR                Stop a remote project
+  hcr clean-history --on HOST -d DIR [TASK]
+  hcr clean-history --on HOST --all        Clear all remote history
+  hcr kill-all --on HOST [--clean]         Preview and confirm on HOST
+
 Remote projects:
   hcr project add --on HOST [DIR]          Register a remote project
   hcr project ls [--on HOST]               List registered projects
   hcr project remove --on HOST [DIR]       Unregister without stopping tasks
 
 Use hcr COMMAND --help for command flags. Use hcr run down for a task named down.
-Project-wide cleanup and kill-all require confirmation or --yes.`
+Local project-wide cleanup and kill-all require confirmation or --yes.`
 
 const runHelp = `usage: hcr run [flags] TASK ... [VAR=value ...] [-- args ...]
        hcr [flags] TASK ... [VAR=value ...] [-- args ...]
@@ -70,20 +76,24 @@ Stop one HCR task immediately. Use hcr ls to find its terminal address.`,
 
 Restart one task with current defaults, not its original arguments.`,
 	"down": `usage: hcr down [-d DIR]
+       hcr down --on HOST -d DIR
 
-Stop this local project's runs and cancel pending startup without prompting.
+Stop the selected project's runs and cancel pending startup without prompting.
 Finished history is kept. Use hcr kill-all for all local projects.`,
 	"kill-all": `usage: hcr kill-all [--clean] [-y]
+       hcr kill-all --on HOST [--clean]
 
 Preview and stop HCR runs across all local projects. History is kept unless
 --clean is set. One confirmation covers both actions, even if only cleanup
-remains. Use --yes for non-interactive execution.`,
+remains. Remote shutdown always asks for confirmation. Use --yes locally.`,
 	"clean-history": `usage: hcr clean-history [-d DIR] [TASK] [-y]
        hcr clean-history --all [-y]
+       hcr clean-history --on HOST -d DIR [TASK]
+       hcr clean-history --on HOST --all
 
 Clear finished results and logs, not running tasks or Task's fingerprint cache.
 A single task is cleared immediately. The current project or all local projects
-require confirmation. Use --yes for non-interactive execution.`,
+require confirmation. Remote cleanup acts immediately. Use --yes locally.`,
 }
 
 const startCoreHelp = "Start an installed Core if needed. Never approves installation."
@@ -95,6 +105,7 @@ func commonFlags(flags *pflag.FlagSet) (help, yes *bool) {
 
 func (o options) printUsage(out io.Writer, action string, explicit bool) error {
 	o.flags.Lookup("help").Usage = "Show HCR or command help."
+	o.flags.Lookup("watch").Usage = "Watch tasks in the foreground. Managed tasks run once."
 	o.flags.Lookup("version").Usage = "Show HCR version and build information."
 	o.flags.Lookup("dir").Usage = "Select project `DIR` (remote with --on)."
 	yes := o.flags.Lookup("yes")
@@ -106,23 +117,23 @@ func (o options) printUsage(out io.Writer, action string, explicit bool) error {
 		switch action {
 		case "kill-all":
 			o.flags.Lookup("clean").Usage = "Clear finished history and logs after shutdown."
-			yes.Usage = "Skip confirmation and start installed Core if needed."
+			yes.Usage = "Skip confirmation and start installed Core locally only."
 		case "clean-history":
 			o.flags.Lookup("all").Usage = "Clear finished history and logs across all local projects."
-			dir.Usage = "Select local project `DIR`. Cannot be used with --all."
-			yes.Usage = "Skip confirmation and start installed Core if needed."
+			dir.Usage = "Select project `DIR`. Cannot be used with --all."
+			yes.Usage = "Skip confirmation and start installed Core locally only."
 		case "attach", "kill":
 			dir.Usage = "Resolve task names in `DIR`. Addresses are not restricted to this project."
 			yes.Usage = startCoreHelp
 		case "down":
-			dir.Usage = "Stop the local project in `DIR`."
+			dir.Usage = "Stop the selected project in `DIR`."
 			yes.Usage = startCoreHelp
 		case "restart":
 			o.flags.Lookup("color").Usage = "Set Task output color for the new run."
 		}
 		flags := pflag.NewFlagSet(action, pflag.ContinueOnError)
 		o.flags.VisitAll(func(f *pflag.Flag) {
-			if o.lifecycleFlag(action, f.Name) {
+			if o.lifecycleFlag(action, f.Name) || f.Name == "on" && (action == "down" || action == "kill-all" || action == "clean-history") {
 				flags.AddFlag(f)
 			}
 		})

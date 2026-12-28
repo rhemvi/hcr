@@ -14,9 +14,9 @@ type dashboardService interface {
 	Commands() []runner.Row
 	Watch(context.Context, func()) error
 	Inventory(context.Context) (runner.Inventory, error)
-	Start(context.Context, runner.Row) error
+	Start(context.Context, runner.Row) (runner.Submission, error)
 	Stop(context.Context, runner.Row) error
-	Restart(context.Context, runner.Row) error
+	Restart(context.Context, runner.Row) (runner.Submission, error)
 	Down(context.Context) error
 	CleanHistory(context.Context, runner.HistoryScope) (bool, error)
 	Read(context.Context, runner.Row, []runner.Step) []runner.Step

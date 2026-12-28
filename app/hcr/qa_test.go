@@ -210,6 +210,8 @@ func TestQAManaged(t *testing.T) {
 	binary := qaBinary(t)
 	q := startQACore(t, binary)
 	t.Run("execution", q.remoteExecution)
+	t.Run("managed-watch", q.managedWatch)
+	t.Run("remote-maintenance", q.remoteMaintenance)
 	t.Run("remote", q.remoteTasks)
 	t.Run("remote-attach", func(t *testing.T) { q.attachRoundTrip(t, q.machine(t, "mini")) })
 	t.Run("other-projects", q.otherProjects)

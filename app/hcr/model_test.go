@@ -30,6 +30,7 @@ type request struct {
 }
 
 type tasks struct {
+	receipt                     runner.Submission
 	commands, rows              []runner.Row
 	machines                    []runner.MachineStatus
 	listErr, actionErr          error
@@ -74,16 +75,16 @@ func (s *tasks) record(ctx context.Context, name string, row runner.Row) error {
 	return s.actionErr
 }
 
-func (s *tasks) Start(ctx context.Context, row runner.Row) error {
-	return s.record(ctx, "start", row)
+func (s *tasks) Start(ctx context.Context, row runner.Row) (runner.Submission, error) {
+	return s.receipt, s.record(ctx, "start", row)
 }
 
 func (s *tasks) Stop(ctx context.Context, row runner.Row) error {
 	return s.record(ctx, "stop", row)
 }
 
-func (s *tasks) Restart(ctx context.Context, row runner.Row) error {
-	return s.record(ctx, "restart", row)
+func (s *tasks) Restart(ctx context.Context, row runner.Row) (runner.Submission, error) {
+	return s.receipt, s.record(ctx, "restart", row)
 }
 
 func (s *tasks) Down(ctx context.Context) error {
@@ -936,5 +937,18 @@ func TestShortcutHintsStayTogether(t *testing.T) {
 	}
 	if got := ansi.Strip(hintLines(14, 1, "? help", "C clean history", "s run")[0]); got != "? help   s run" {
 		t.Fatal(got)
+	}
+}
+
+func TestDashboardWatchNotice(t *testing.T) {
+	for _, key := range []string{"s", "R"} {
+		s := &tasks{commands: []runner.Row{web}, rows: []runner.Row{web}, receipt: runner.Submission{WatchIgnored: true}}
+		m := setup(s)
+		_, refresh := m.Update(m.key(key)())
+		m.Update(refresh())
+		if !strings.Contains(ansi.Strip(m.View().Content), "Watch ignored. Running once.") {
+			t.Fatalf("%s: %s", key, m.View().Content)
+		}
+		m.cancel()
 	}
 }

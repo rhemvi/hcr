@@ -32,7 +32,7 @@ func (o options) lifecycleFlag(action, name string) bool {
 
 func (o options) validateLifecycle(action string) error {
 	args := o.inv.Args
-	if len(o.inv.Extra) != 0 {
+	if len(o.inv.Extra) != 0 || action == "down" && o.flags.ArgsLenAtDash() >= 0 {
 		return fmt.Errorf("hcr %s does not accept arguments after --", action)
 	}
 	var invalid string
@@ -176,7 +176,11 @@ func lifecycle(ctx context.Context, s *runner.Service, o options, input *os.File
 	case "attach":
 		return s.Attach(ctx, row, input, out)
 	case "restart":
-		return s.Restart(ctx, row)
+		receipt, err := s.Restart(ctx, row)
+		if err == nil {
+			printWatchNotice(receipt)
+		}
+		return err
 	default:
 		return s.Stop(ctx, row)
 	}

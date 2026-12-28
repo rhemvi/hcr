@@ -100,10 +100,10 @@ tasks:
 		if next.SameRun(old) {
 			t.Fatal("task did not restart")
 		}
-		if err := home.Restart(t.Context(), old); err == nil {
+		if _, err := home.Restart(t.Context(), old); err == nil {
 			t.Fatal("stale restart accepted")
 		}
-		if err := home.Restart(t.Context(), next); err != nil {
+		if _, err := home.Restart(t.Context(), next); err != nil {
 			t.Fatal(err)
 		}
 		current := machineRow(t, home, "work", "serve", "Running")
@@ -127,7 +127,7 @@ tasks:
 		run := remoteReceipt(t, out, "mini")
 		entered()
 		waiting := machineRow(t, home, "mini", "deploy", "Waiting")
-		if err := home.Restart(t.Context(), waiting); err != nil {
+		if _, err := home.Restart(t.Context(), waiting); err != nil {
 			t.Fatal(err)
 		}
 		a.wait(t, run, false)
@@ -231,5 +231,73 @@ func BenchmarkRemoteSubmission(b *testing.B) {
 		b.StopTimer()
 		owner.wait(b, strings.TrimPrefix(receipt.Address, "mini/"), true)
 		b.StartTimer()
+	}
+}
+
+func (q qaCore) managedWatch(t *testing.T) {
+	remote := q.machine(t, "desktop")
+	for _, tc := range []struct {
+		name    string
+		machine string
+		owner   qaCore
+	}{
+		{"local", "", q},
+		{"remote", "desktop", remote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := tc.owner.project(t, `  build: {watch: true, aliases: [compile], sources: [input], method: none, cmds: ['echo build >> trace']}
+  plain: {cmds: ['echo plain >> trace']}
+  serve: {cmds: ['sleep 60']}
+`)
+			dir := service.Root()
+			qaFile(t, dir, "input", "one")
+			caller := t.TempDir()
+			flags := []string{"-d", dir}
+			if tc.machine != "" {
+				flags = append(flags, "--on", tc.machine)
+			}
+			submit := func(args ...string) {
+				t.Helper()
+				out := q.remoteCommand(t, caller, true, append(flags, args...)...)
+				if strings.Count(out, "Watch ignored") != 1 {
+					t.Fatalf("%v: %s", args, out)
+				}
+				_, address, ok := strings.Cut(strings.TrimSpace(out), "(")
+				if !ok {
+					t.Fatalf("missing receipt: %s", out)
+				}
+				tc.owner.wait(t, strings.TrimPrefix(strings.TrimSuffix(address, ")"), tc.machine+"/"), true)
+			}
+			submit("plain", "--watch", "--detach")
+			submit("compile", "--detach")
+			submit("plain", "build", "--detach")
+			qaTrace(t, dir, "plain", "build", "plain", "build")
+			row := qaRow(t, service, "build", "Completed")
+			receipt, err := service.Start(t.Context(), row)
+			if err != nil || !receipt.WatchIgnored {
+				t.Fatalf("dashboard start: %+v %v", receipt, err)
+			}
+			tc.owner.wait(t, receipt.Address, true)
+			q.remoteCommand(t, caller, true, append(flags, "serve", "--detach")...)
+			control := service
+			if tc.machine != "" {
+				control = q.inProject(t, caller)
+			}
+			old := machineRow(t, control, tc.machine, "serve", "Running")
+			for _, invalid := range [][]string{{"down", "--detach"}, {"down", "--", "--on", "desktop"}, {"down", "--watch"}, {"--status", "plain", "--detach"}} {
+				tc.owner.remoteCommand(t, dir, false, invalid...)
+			}
+			if !machineRow(t, control, tc.machine, "serve", "Running").SameRun(old) {
+				t.Fatal("invalid command stopped running task")
+			}
+			qaFile(t, dir, "Taskfile.yml", "version: '3'\ntasks:\n  serve: {watch: true, cmds: ['echo restart >> trace']}\n")
+			receipt, err = control.Restart(t.Context(), old)
+			if err != nil || !receipt.WatchIgnored {
+				t.Fatalf("dashboard restart: %+v %v", receipt, err)
+			}
+			tc.owner.wait(t, strings.TrimPrefix(receipt.Address, tc.machine+"/"), true)
+			qaFile(t, dir, "input", "two")
+			qaTrace(t, dir, "plain", "build", "plain", "build", "build", "restart")
+		})
 	}
 }

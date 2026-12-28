@@ -68,7 +68,7 @@ func (m *dashboard) action(key string) tea.Cmd {
 	service, row := m.service, m.rows[m.selected]
 	target := keyOf(row)
 	var cmd tea.Cmd
-	var action func(context.Context, runner.Row) error
+	var action func(context.Context, runner.Row) (runner.Submission, error)
 	var status runner.Status
 	switch {
 	case key == "d" && m.localActions():
@@ -82,7 +82,8 @@ func (m *dashboard) action(key string) tea.Cmd {
 	case key == "a" && row.Live && row.Address != "":
 		cmd = tea.Exec(&attachment{ctx: m.ctx, service: service, row: row}, func(err error) tea.Msg { return changed{err: err} })
 	case key == "s" && (row.Live || row.Pending):
-		action, status = service.Stop, stopping
+		status = stopping
+		cmd = func() tea.Msg { return changed{target: target, err: service.Stop(context.Background(), row)} }
 	case key == "s" && row.CanStart():
 		action, status = service.Start, runner.StatusStarting
 	case key == "R" && row.CanRestart():
@@ -90,9 +91,14 @@ func (m *dashboard) action(key string) tea.Cmd {
 	default:
 		return nil
 	}
-	if action != nil {
+	if status != "" {
 		m.transitions[target] = transition{previous: row, status: status}
-		cmd = func() tea.Msg { return changed{target: target, err: action(context.Background(), row)} }
+	}
+	if action != nil {
+		cmd = func() tea.Msg {
+			receipt, err := action(context.Background(), row)
+			return changed{target: target, err: err, notice: watchNotice(receipt)}
+		}
 	}
 	m.stopRead()
 	m.notice = ""

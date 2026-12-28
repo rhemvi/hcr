@@ -44,7 +44,7 @@ func actionName(args []string) string {
 
 func (o options) validateRemote() error {
 	in := o.inv
-	if in.IsInspection() || in.Watch || in.Status || in.Global || in.Interactive || in.Entrypoint == "-" || o.clean || o.all {
+	if in.IsInspection() || in.Status || in.Global || in.Interactive || in.Entrypoint == "-" || o.clean || o.all {
 		return errors.New("--on supports managed launches and restarts using a remote Taskfile")
 	}
 	switch action := actionName(in.Args); action {
@@ -79,6 +79,7 @@ func (o options) submitRemote(ctx context.Context, connect func() (core.Client, 
 	if err != nil {
 		return err
 	}
+	printWatchNotice(receipt)
 	_, err = fmt.Fprintf(out, "Submitted orchestration %s (%s)\n", receipt.Name, receipt.Address)
 	return err
 }
@@ -121,18 +122,18 @@ func receiveRemote(ctx context.Context, args []string, binary string) error {
 		}
 	}
 	service := runner.New(p, client, binary)
-	var terminal core.Terminal
+	var receipt runner.Submission
 	if restart {
-		terminal, err = service.RestartTask(ctx, o.inv.Args[1], address, run)
+		receipt, err = service.RestartTask(ctx, o.inv.Args[1], address, run)
 	} else {
 		tasks := o.inv.Args
 		if tasks[0] == "run" {
 			tasks = tasks[1:]
 		}
-		terminal, err = service.Launch(ctx, tasks)
+		receipt, err = service.Launch(ctx, tasks)
 	}
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(runner.Submission{Name: terminal.Name, Address: terminal.Address})
+	return json.NewEncoder(os.Stdout).Encode(receipt)
 }

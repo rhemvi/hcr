@@ -112,7 +112,24 @@ hcr ls                    # Find the new address after a restart
 hcr kill mini/t12
 ```
 
-Foreground execution, project shutdown, `kill-all` and history cleanup stay local.
+### Stop tasks and clear history remotely
+
+These CLI commands target one connected machine. Install a version of HCR that supports remote cleanup on both machines. Without `--on`, shutdown and history cleanup stay local.
+
+```sh
+hcr down --on desktop -d /srv/api
+hcr clean-history --on desktop -d /srv/api build
+hcr clean-history --on desktop -d /srv/api
+hcr clean-history --on desktop --all
+hcr kill-all --on desktop
+hcr kill-all --on desktop --clean
+```
+
+- `down` requires `-d DIR` and immediately stops that remote project's runs, including pending work. It keeps history.
+- `clean-history` immediately clears finished history and logs. Select a remote project with `-d DIR` and optionally name one task, or use `--all` for all projects on that machine. Running tasks keep their history.
+- `kill-all` previews active runs across the named machine and asks for confirmation in your terminal. Add `--clean` to also clear all finished history and logs, including earlier runs. If the machine or active runs change before confirmation, review a new preview.
+
+A missing or disconnected machine never triggers local cleanup. If a connection drops during an operation, check the remote state before retrying. Dashboard bulk shortcuts remain local.
 
 ### Register a remote project
 
@@ -242,6 +259,10 @@ Use `hcr --help` for the overview and `hcr COMMAND --help` for command-specific 
 `kill` stops one task, `down` stops the current local project, and `kill-all` previews runs across all local projects. `kill`, `restart` and `down` act immediately. `kill-all` asks for confirmation if there is work to stop or cleanup was requested.
 
 `kill-all`, `clean-history --all` and `ls` reject `-d`/`--dir`. To target one project, use `hcr down -d DIR` or `hcr clean-history -d DIR`. For `kill`, `attach` and `logs`, `-d` selects where to look up task names; it does not restrict terminal addresses.
+
+Run `hcr --watch build` in the foreground to rebuild on file changes. Detached runs, dashboard actions and remote runs ignore Task’s `--watch` flag and `watch: true` setting and run once. HCR displays a notice on stderr or in the dashboard footer. Commands that implement their own watching, such as `npm run dev`, still work in managed tasks.
+
+Use `--status` without `--detach` so the exit code reflects the freshness check. Use `hcr down` or `hcr -d DIR down` for local project shutdown.
 
 HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
 

@@ -46,7 +46,7 @@ tasks:
 	if list := project(true, "ls"); strings.Count(list, root) != 1 || !strings.Contains(list, idle.MachineID) {
 		t.Fatalf("expected one canonical registration: %s", list)
 	}
-	if err := local.Start(t.Context(), idle); err != nil {
+	if _, err := local.Start(t.Context(), idle); err != nil {
 		t.Fatal(err)
 	}
 	finished := machineRow(t, local, "mini", "down", "Completed")
@@ -64,7 +64,7 @@ tasks:
 	q.hc(t, "machine", "rename", "mini", "renamed")
 	t.Cleanup(func() { q.hc(t, "machine", "rename", "renamed", "mini") })
 	q.machine(t, "mini")
-	if err := local.Start(t.Context(), idle); err == nil {
+	if _, err := local.Start(t.Context(), idle); err == nil {
 		t.Fatal("alias reassignment accepted stale start")
 	}
 	project(false, "remove", "--on", "mini", root)
@@ -82,7 +82,7 @@ tasks:
 	if err := os.Symlink(original, root); err != nil {
 		t.Fatal(err)
 	}
-	if err := local.Start(t.Context(), renamed); err == nil || !strings.Contains(err.Error(), "now resolves") {
+	if _, err := local.Start(t.Context(), renamed); err == nil || !strings.Contains(err.Error(), "now resolves") {
 		t.Fatalf("did not reject redirected project: %v", err)
 	}
 	if err := os.Remove(root); err != nil {
@@ -92,7 +92,7 @@ tasks:
 		t.Fatal(err)
 	}
 	project(true, "remove", "--on", "renamed")
-	if err := local.Start(t.Context(), renamed); err == nil {
+	if _, err := local.Start(t.Context(), renamed); err == nil {
 		t.Fatal("accepted start after unregistering project")
 	}
 	rows, err := local.List(t.Context())
