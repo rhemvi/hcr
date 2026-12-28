@@ -24,14 +24,14 @@ The dashboard shows HCR-managed tasks in your Core session and active HCR tasks 
 
 ## Install
 
-### 1. Install HCR v0.1.0
+### Install HCR
 
-Download the archive for your platform and `checksums.txt` from the [v0.1.0 release](https://github.com/rhemvi/hcr/releases/tag/v0.1.0). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
+Download the archive for your platform and `checksums.txt` from the [latest release](https://github.com/rhemvi/hcr/releases/latest). Choose `linux` or `darwin` (macOS) and `amd64` (Intel/AMD) or `arm64` (including Apple silicon). The Task engine is built in, so you don’t need to install `task` or Go.
 
 For example, on Linux amd64, run these commands in an empty directory:
 
 ```sh
-release=https://github.com/rhemvi/hcr/releases/download/v0.1.0
+release=https://github.com/rhemvi/hcr/releases/latest/download
 curl -fLO "$release/hcr_linux_amd64.tar.gz" &&
   curl -fLO "$release/checksums.txt" &&
   sha256sum --check --ignore-missing checksums.txt &&
@@ -41,7 +41,7 @@ curl -fLO "$release/hcr_linux_amd64.tar.gz" &&
 
 Make sure `$HOME/.local/bin` is on your `PATH`. Run `hcr --version` to see which commit you installed. Keep the executable in place while managed runs are active.
 
-### 2. Set up Herdr Core for managed tasks
+### Set up Herdr Core for managed tasks
 
 Run `hcr` in an interactive terminal. If the server is stopped, HCR offers to start it. If HCR also cannot find `hc` or `herdr-core` on your `PATH` or in `~/.local/bin`, it offers to install and start Herdr Core. Enter `y` or `yes` to continue. Pressing Enter declines.
 
