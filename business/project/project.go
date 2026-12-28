@@ -18,6 +18,7 @@ import (
 type Project struct {
 	Root          string
 	Invocation    taskcli.Invocation
+	AssumeYesSet  bool
 	StdinTaskfile *string
 	Tasks         []Definition
 }

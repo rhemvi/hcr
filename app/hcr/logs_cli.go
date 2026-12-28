@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 
@@ -17,16 +16,15 @@ func logsCLI(ctx context.Context, argv []string, connect func() (core.Client, er
 	const usage = "usage: hcr logs TASK|[MACHINE/]ADDRESS [-d DIR] [--tail N] [--follow|-f]"
 	flags := pflag.NewFlagSet("logs", pflag.ContinueOnError)
 	flags.SetOutput(out)
-	dir := flags.StringP("dir", "d", "", "Local project directory")
+	dir := flags.StringP("dir", "d", "", "Resolve task names in `DIR`. Addresses are not restricted to this project.")
 	tail := flags.Int("tail", 0, "Show the last N lines across all commands (default: all retained lines)")
 	follow := flags.BoolP("follow", "f", false, "Follow this run until it ends")
-	help := flags.BoolP("help", "h", false, "Show this help")
+	help, yes := commonFlags(flags)
 	if err := flags.Parse(argv); err != nil {
 		return err
 	}
 	if *help {
-		_, err := fmt.Fprintf(out, "%s\n%s", usage, flags.FlagUsages())
-		return err
+		return printHelp(out, usage+"\n\nRead retained output. Use --tail 0 -f for new output only.", flags)
 	}
 	if flags.NArg() != 1 || strings.TrimSpace(flags.Arg(0)) == "" {
 		return errors.New(usage)
@@ -48,7 +46,7 @@ func logsCLI(ctx context.Context, argv []string, connect func() (core.Client, er
 	if err := p.Discover(); err != nil {
 		return err
 	}
-	client, err := connect()
+	client, err := connectCore(ctx, connect, *yes)
 	if err != nil {
 		return err
 	}

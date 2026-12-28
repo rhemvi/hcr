@@ -126,7 +126,11 @@ func (s *Service) Restart(ctx context.Context, row Row) error {
 		if !row.CanRestart() {
 			return fmt.Errorf("cannot restart %q on %s", row.ID, row.Machine)
 		}
-		_, err := submitRemote(ctx, s.client, row.Machine, row.Root, []string{"restart", row.ID}, row)
+		args := []string{"restart", row.ID}
+		if s.project.AssumeYesSet {
+			args = append(args, fmt.Sprintf("--yes=%t", s.project.Invocation.AssumeYes))
+		}
+		_, err := submitRemote(ctx, s.client, row.Machine, row.Root, args, row)
 		return err
 	}
 	_, err := s.restart(ctx, row)

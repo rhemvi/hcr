@@ -14,6 +14,7 @@ import (
 	"github.com/rhemvi/hcr/business/project"
 	"github.com/rhemvi/hcr/business/runner"
 	"github.com/rhemvi/hcr/foundation/core"
+	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -36,20 +37,18 @@ func receiveDoctor(ctx context.Context, argv []string, out io.Writer) error {
 
 func doctorCLI(ctx context.Context, argv []string, connect func() (core.Client, error), out io.Writer) error {
 	const usage = "usage: hcr doctor [--on NAME]"
+	flags := pflag.NewFlagSet("doctor", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	help := flags.BoolP("help", "h", false, "Show this help")
 	var on string
-	switch {
-	case len(argv) == 0:
-	case len(argv) == 1 && (argv[0] == "-h" || argv[0] == "--help"):
-		_, err := fmt.Fprintln(out, usage)
-		return err
-	case len(argv) == 1 && strings.HasPrefix(argv[0], "--on="):
-		on = strings.TrimPrefix(argv[0], "--on=")
-	case len(argv) == 2 && argv[0] == "--on":
-		on = argv[1]
-	default:
-		return errors.New(usage)
+	machineFlag(flags, &on)
+	if err := flags.Parse(argv); err != nil {
+		return fmt.Errorf("%s: %w", usage, err)
 	}
-	if len(argv) != 0 && (strings.TrimSpace(on) == "" || strings.HasPrefix(on, "-")) {
+	if *help {
+		return printHelp(out, usage+"\n\nCheck the local Taskfile, Core connection and remote HCR compatibility.", flags)
+	}
+	if flags.NArg() != 0 || flags.ArgsLenAtDash() >= 0 {
 		return errors.New(usage)
 	}
 

@@ -43,13 +43,15 @@ func run() error {
 		}
 		return runner.Coordinate(ctx, client, binary)
 	}
-	return runCLI(ctx, os.Args[1:], func() (core.Client, error) {
-		client, err := coreClient()
-		if err != nil || len(os.Args) > 1 && os.Args[1] == "doctor" {
-			return client, err
-		}
-		return client, ensureCore(ctx, client.Socket)
-	}, binary)
+	return runCLI(ctx, os.Args[1:], coreClient, binary)
+}
+
+func connectCore(ctx context.Context, connect func() (core.Client, error), yes bool) (core.Client, error) {
+	client, err := connect()
+	if err != nil {
+		return client, err
+	}
+	return client, ensureCore(ctx, client.Socket, yes)
 }
 
 func coreClient() (core.Client, error) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/rhemvi/hcr/business/project"
@@ -15,57 +14,26 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Command-specific flags such as logs -f and ls -j have different meanings in Task.
-func scopedCommand(argv []string) (string, []string) {
-	i := 0
-	for i < len(argv) {
-		switch {
-		case argv[i] == "-d" || argv[i] == "--dir":
-			i += 2
-		case strings.HasPrefix(argv[i], "--dir=") || strings.HasPrefix(argv[i], "-d") && len(argv[i]) > 2:
-			i++
-		case argv[i] == "logs" || argv[i] == "ls":
-			if i == 0 {
-				return argv[i], argv[1:]
-			}
-			return argv[i], append(argv[:i:i], argv[i+1:]...)
-		default:
-			return "", nil
-		}
-	}
-	return "", nil
-}
-
 func listCLI(ctx context.Context, args []string, connect func() (core.Client, error), out, warnings io.Writer) error {
-	const usage = "usage: hcr ls [--json] [-d DIR]"
+	const usage = "usage: hcr ls [--json]"
 	flags := pflag.NewFlagSet("ls", pflag.ContinueOnError)
 	flags.SetOutput(out)
-	dir := flags.StringP("dir", "d", "", "Local project directory")
 	asJSON := flags.BoolP("json", "j", false, "Print active tasks and machine states as JSON")
-	help := flags.BoolP("help", "h", false, "Show this help")
+	help, yes := commonFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *help {
-		_, err := fmt.Fprintf(out, "%s\n%s", usage, flags.FlagUsages())
-		return err
+		return printHelp(out, usage+"\n\nList active runs across all projects and machine states.\nUse hcr --list for Taskfile tasks.", flags)
 	}
 	if flags.NArg() != 0 {
 		return errors.New(usage)
 	}
-	o, err := parse([]string{"--dir=" + *dir}, io.Discard)
+	client, err := connectCore(ctx, connect, *yes)
 	if err != nil {
 		return err
 	}
-	p, err := project.Current(o.inv)
-	if err != nil {
-		return err
-	}
-	client, err := connect()
-	if err != nil {
-		return err
-	}
-	return printList(ctx, runner.New(p, client, ""), *asJSON, out, warnings)
+	return printList(ctx, runner.New(project.Project{}, client, ""), *asJSON, out, warnings)
 }
 
 type listedTask struct {

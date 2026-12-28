@@ -36,11 +36,8 @@ func remoteArgs(argv []string, flags *pflag.FlagSet) ([]string, error) {
 }
 
 func actionName(args []string) string {
-	if len(args) > 0 {
-		switch args[0] {
-		case "ls", "down", "kill-all", "attach", "kill", "restart", "clean-history":
-			return args[0]
-		}
+	if len(args) > 0 && (scopedName(args[0]) || lifecycleHelp[args[0]] != "") {
+		return args[0]
 	}
 	return ""
 }
@@ -55,7 +52,7 @@ func (o options) validateRemote() error {
 		if len(in.Args) != 2 || in.Args[1] == "" || len(in.Extra) > 0 || o.detach {
 			return errors.New("usage: hcr restart --on MACHINE [-d DIR] TASK")
 		}
-		return nil
+		return o.validateLifecycle(action)
 	case "":
 	default:
 		return fmt.Errorf("--on does not support %s", action)
@@ -74,7 +71,7 @@ func (o options) submitRemote(ctx context.Context, connect func() (core.Client, 
 	if err := o.validateRemote(); err != nil {
 		return err
 	}
-	client, err := connect()
+	client, err := connectCore(ctx, connect, o.yes())
 	if err != nil {
 		return err
 	}

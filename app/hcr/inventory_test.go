@@ -11,6 +11,10 @@ import (
 func TestLifecycleRejectsUnsafeScope(t *testing.T) {
 	for _, args := range [][]string{
 		{"down", "--", "web"}, {"kill", "web", "--", "other"}, {"restart", "web", "--", "extra"}, {"attach", "web", "--", "ignored"},
+		{"--dry", "down"}, {"kill-all", "--summary"}, {"--status", "kill", "api"}, {"-n", "logs", "api"}, {"--list", "clean-history"},
+		{"kill-all", "--color=false"}, {"-c", "down"}, {"clean-history", "-c"}, {"attach", "api", "--color"}, {"kill", "-c", "api"},
+		{"ls", "-d", "."}, {"--dir=.", "ls", "--json"}, {"-y", "doctor"}, {"doctor", "--yes"},
+		{"--detach", "--list"}, {"--dry", "build", "--detach"}, {"run", "build", "--all=false"}, {"--clean=false", "build"},
 		{"down", "--force"}, {"kill-all", "--watch"}, {"kill-all", "--detach"}, {"clean-history", "--parallel"}, {"kill", "api", "--detach"}, {"restart", ""}, {"ls", "--detach"}, {"ls", "extra"},
 	} {
 		err := runCLI(t.Context(), args, func() (core.Client, error) {
