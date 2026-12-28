@@ -19,7 +19,7 @@ func (o options) lifecycleFlag(action, name string) bool {
 	case "help", "yes":
 		return true
 	case "dir":
-		return action != "kill-all" && !(action == "clean-history" && o.all)
+		return action != "kill-all" && (action != "clean-history" || !o.all)
 	case "all":
 		return action == "clean-history"
 	case "clean":
