@@ -125,7 +125,9 @@ hcr project ls --on mini
 hcr project remove --on mini /srv/payments
 ```
 
-`add` reads the remote project's public tasks without running its commands. Relative paths start at the remote home directory. HCR stores the canonical path and Core machine ID in the local Core session. A machine rename keeps the registration; reusing the alias for another machine does not transfer it.
+For `project add` and `project remove`, the directory identifies the project. Pass it directly, without `-d`. For a task, `-d` selects the working directory: `hcr --on mini -d /srv/payments serve --detach`.
+
+`add` reads the remote project's public tasks without running its commands. It defaults to the remote home directory and resolves relative paths from there. HCR stores the canonical path and Core machine ID in the local Core session. A machine rename keeps the registration; reusing the alias for another machine does not transfer it.
 
 On a connected machine, select a registered task in **All** or **Remote**. Press `s` to start it with the remote defaults or `Enter` to inspect retained output. HCR periodically refreshes task definitions. Removing a registration does not stop running tasks or erase their logs. Use the absolute path from `project ls` if you registered multiple projects on one machine. Use the listed machine ID instead of the alias to remove an orphaned registration.
 

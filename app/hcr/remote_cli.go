@@ -50,7 +50,7 @@ func (o options) validateRemote() error {
 	switch action := actionName(in.Args); action {
 	case "restart":
 		if len(in.Args) != 2 || in.Args[1] == "" || len(in.Extra) > 0 || o.detach {
-			return errors.New("usage: hcr restart --on MACHINE [-d DIR] TASK")
+			return errors.New("usage: hcr restart --on HOST [-d DIR] TASK")
 		}
 		return o.validateLifecycle(action)
 	case "":
@@ -62,7 +62,7 @@ func (o options) validateRemote() error {
 		args = args[1:]
 	}
 	if len(args) == 0 || !o.detach {
-		return errors.New("usage: hcr --on MACHINE [-d DIR] TASK --detach")
+		return errors.New("usage: hcr --on HOST [-d DIR] TASK --detach")
 	}
 	return nil
 }

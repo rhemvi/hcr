@@ -13,7 +13,7 @@ import (
 )
 
 func logsCLI(ctx context.Context, argv []string, connect func() (core.Client, error), out io.Writer) error {
-	const usage = "usage: hcr logs TASK|[MACHINE/]ADDRESS [-d DIR] [--tail N] [--follow|-f]"
+	const usage = "usage: hcr logs TASK|[HOST/]ADDRESS [-d DIR] [--tail N] [--follow|-f]"
 	flags := pflag.NewFlagSet("logs", pflag.ContinueOnError)
 	flags.SetOutput(out)
 	dir := flags.StringP("dir", "d", "", "Resolve task names in `DIR`. Addresses are not restricted to this project.")
