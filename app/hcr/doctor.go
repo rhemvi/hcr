@@ -36,7 +36,7 @@ func receiveDoctor(ctx context.Context, argv []string, out io.Writer) error {
 }
 
 func doctorCLI(ctx context.Context, argv []string, connect func() (core.Client, error), out io.Writer) error {
-	const usage = "usage: hcr doctor [--on NAME]"
+	const usage = "usage: hcr doctor [--on HOST]"
 	flags := pflag.NewFlagSet("doctor", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	help := flags.BoolP("help", "h", false, "Show this help")

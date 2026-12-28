@@ -53,9 +53,6 @@ func parse(argv []string, out io.Writer) (options, error) {
 	if err == nil && o.on != "" {
 		o.forward, err = remoteArgs(argv, flags)
 	}
-	if err == nil && o.inv.Help {
-		flags.Lookup("version").Usage = "Show HCR version and build information."
-	}
 	return o, err
 }
 
@@ -239,7 +236,7 @@ func historyMessage(cleaned bool) string {
 }
 
 func runLocal(ctx context.Context, in *taskcli.Invocation, explicit bool) error {
-	err := in.Run(ctx, taskcli.Options{ProgramName: "hcr", Usage: usage, SafeInspection: true})
+	err := in.Run(ctx, taskcli.Options{ProgramName: "hcr", SafeInspection: true})
 	if err == nil {
 		return nil
 	}

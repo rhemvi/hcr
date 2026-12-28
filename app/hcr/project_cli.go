@@ -16,15 +16,23 @@ import (
 
 const discoverProtocol = runner.DiscoverProtocol
 
-const projectUsage = `usage: hcr project add --on NAME [PATH]
-       hcr project list|ls [--on NAME]
-       hcr project remove --on NAME [PATH]`
+const projectUsage = `usage: hcr project add --on HOST [DIR]
+       hcr project ls [--on HOST]
+       hcr project remove --on HOST [DIR]`
 
 const projectHelp = projectUsage + `
 
-Add defaults to the remote Core's home directory. To remove one of several
-projects, specify the absolute path from the list. Use the machine ID to
-remove a registration after its machine has been forgotten.`
+  add       Register DIR (default: remote home).
+  ls        List registered paths (alias: list).
+  remove    Unregister without stopping tasks.
+
+If HOST has several projects, remove requires the
+absolute path shown by hcr project ls.
+For a forgotten machine, use its ID as HOST.
+
+Register a project, then run a task there:
+  hcr project add --on mini /srv/api
+  hcr --on mini -d /srv/api serve --detach`
 
 func projectCLI(ctx context.Context, argv []string, connect func() (core.Client, error), out io.Writer) error {
 	flags := pflag.NewFlagSet("project", pflag.ContinueOnError)
