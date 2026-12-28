@@ -16,7 +16,7 @@ Run `hcr` to open the dashboard. On first launch, HCR offers to set up [Herdr Co
 
 ## Start a task
 
-HCR includes the [Task](https://taskfile.dev/) engine, so most existing Taskfiles work unchanged. Run `hcr --list` in your project directory to find a task. The examples below use `build` and `serve`.
+HCR includes the [Task](https://taskfile.dev/) engine, so most existing Taskfiles work unchanged. Run `hcr --list` in your project directory to find a task. The examples below use `build` and `server`.
 
 ### In the foreground
 
@@ -33,7 +33,7 @@ Just like `task build`, this prints output as the build runs and returns you to 
 For a development server, add `--detach` to get your prompt back while the server runs.
 
 ```sh
-hcr serve --detach
+hcr server --detach
 ```
 
 You can now run tests in the same terminal or close it and come back later.
@@ -43,10 +43,10 @@ You can now run tests in the same terminal or close it and come back later.
 | Command | Action |
 | --- | --- |
 | `hcr ls` | List active tasks across projects and machines |
-| `hcr logs serve -f` | Follow the server logs |
-| `hcr attach serve` | Attach to the server’s terminal |
-| `hcr restart serve` | Restart the server |
-| `hcr kill serve` | Stop the server |
+| `hcr logs server -f` | Follow the server logs |
+| `hcr attach server` | Attach to the server’s terminal |
+| `hcr restart server` | Restart the server |
+| `hcr kill server` | Stop the server |
 | `hcr down` | Stop all tasks in the current project |
 
 Press `Ctrl+C` to stop following logs or `Ctrl+]` to leave an attached terminal. The server keeps running.
@@ -68,10 +68,10 @@ You can also start a task directly from the dashboard. Open `hcr` in your projec
 
 ## Run a task remotely
 
-With HCR installed on both machines, use `hc machine ls` to find a connected machine. This example starts `serve` in `/srv/api` on `mini`.
+With HCR installed on both machines, use `hc machine ls` to find a connected machine. This example starts `server` in `/srv/api` on `mini`.
 
 ```sh
-hcr --on mini -d /srv/api serve --detach
+hcr --on mini -d /srv/api server --detach
 ```
 
 HCR uses the remote project’s Taskfile and environment. The service appears alongside your local tasks in the same dashboard.
