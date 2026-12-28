@@ -1,16 +1,14 @@
 # HCR
 
-**Multiple projects. Persistent tasks. One dashboard.**
+Run tasks from your Taskfiles on this PC and remote machines. Open the dashboard from any directory to follow logs, restart a service or attach to a running terminal.
 
 **[Read the docs](https://rhemvi.github.io/hcr-docs/)**
-
-Run and manage development tasks across repositories, directories, and Git worktrees. Close your terminal, switch projects, or start a new session — your tasks keep running and remain accessible from anywhere.
 
 HCR is under development. Commands may change before v1. For the latest development changes, try a [nightly build](https://github.com/rhemvi/hcr/releases/tag/nightly).
 
 ![HCR dashboard showing local storefront and payments tasks alongside analytics services on the remote machine mini, with mini/t2 selected](.github/dashboard.png)
 
-HCR includes the [Task](https://taskfile.dev/) engine and supports nearly all Taskfile features. You can use most existing `Taskfile.yml` files unchanged. Run `hcr build` instead of `task build` and Task still resolves variables, runs dependencies and checks whether the build is up to date.
+HCR includes the [Task](https://taskfile.dev/) engine. You can use most existing `Taskfile.yml` files unchanged. In release builds, the Taskfile and its includes must be on the machine that runs the task. [Build from source](#build-from-source) to load Taskfiles over HTTP(S) or Git. Run `hcr build` instead of `task build` and Task still resolves variables, runs dependencies and checks whether the build is up to date.
 
 For **managed runs**, HCR replaces Task’s default command executor with [Herdr Core](https://github.com/herdrdev/herdr-core). Core owns the terminals, so commands keep running when you close the dashboard or the shell that started them. HCR also adds [`ready`](#start-a-service-before-its-dependents), a Taskfile extension that lets dependent tasks start when a service is ready instead of waiting for it to exit.
 
@@ -20,7 +18,7 @@ For **managed runs**, HCR replaces Task’s default command executor with [Herdr
 | `hcr serve --detach` | In a Core-managed terminal. HCR returns after submitting the run. |
 | `hcr` | Opens the dashboard. Tasks started here also run in Core. |
 
-The dashboard shows HCR-managed tasks in your Core session and active HCR tasks on its connected machines. It doesn’t take over unrelated processes or foreground commands.
+The dashboard groups managed tasks by project and machine, including separate Git worktrees. It also shows idle tasks and retained results from [registered remote projects](#register-a-remote-project). Foreground commands and unrelated processes stay outside the dashboard.
 
 ## Install
 
@@ -96,7 +94,7 @@ hcr restart --on mini -d /srv/api serve
 hcr ls
 ```
 
-Core uses `machine.exec` to invoke remote HCR with the supplied arguments. The remote HCR submits the run to its own Core session. It reads the remote Taskfile, uses the remote environment and reuses ready dependencies on that machine. Use an absolute remote path or a path relative to the remote home directory. Omitting `-d` selects that home directory. HCR does not copy files, install software or forward your local environment.
+Core uses `machine.exec` to invoke remote HCR with the supplied arguments. The remote HCR submits the run to its own Core session. It reads the remote Taskfile, uses the remote environment and reuses ready dependencies on that machine. Use an absolute remote path or a path relative to the remote home directory. For remote launches and restarts by name, omitting `-d` selects that home directory. HCR does not copy files, install software or forward your local environment.
 
 `--on` requires `--detach` for launches. A successful submission means Core accepted the run. The job can still fail later. If submission times out or the connection drops, check `hcr ls` before retrying.
 
@@ -113,7 +111,7 @@ hcr kill mini/t12
 
 ### Stop tasks and clear history remotely
 
-These CLI commands target one connected machine. Install a version of HCR that supports remote cleanup on both machines. Without `--on`, shutdown and history cleanup stay local.
+These CLI commands target one connected machine. Install a version of HCR that supports remote cleanup on both machines. Without `--on`, `down`, `clean-history` and `kill-all` stay local. The examples below use a machine named `desktop`. Replace it with a name from `hc machine ls`.
 
 ```sh
 hcr down --on desktop -d /srv/api
@@ -128,7 +126,7 @@ hcr kill-all --on desktop --clean
 - `clean-history` immediately clears finished history and logs. Select a remote project with `-d DIR` and optionally name one task, or use `--all` for all projects on that machine. Running tasks keep their history.
 - `kill-all` previews active runs across the named machine and asks for confirmation in your terminal. Add `--clean` to also clear all finished history and logs, including earlier runs. If the machine or active runs change before confirmation, review a new preview.
 
-A missing or disconnected machine never triggers local cleanup. If a connection drops during an operation, check the remote state before retrying. Dashboard bulk shortcuts remain local.
+Remote `down`, `clean-history` and `kill-all` reject `-y` and `--yes`. A missing or disconnected machine never triggers local cleanup. If a connection drops during an operation, check the remote state before retrying. Dashboard bulk shortcuts remain local.
 
 ### Register a remote project
 
@@ -153,7 +151,7 @@ Task cards update when Core reports a terminal or task progress change, includin
 
 Use `Tab` and `Shift+Tab` to switch views:
 
-- **All** shows the current project first, followed by active tasks from other projects on this PC and connected machines.
+- **All** shows the current project first, active tasks from other local and remote projects, and idle and finished tasks from registered remote projects.
 - **Project** shows the current project’s tasks, including idle and finished tasks.
 - **This PC** shows running and pending tasks across all projects on this computer.
 - **Remote** lists machines and their connection states, active remote tasks and tasks from registered paths. Use `PgUp` and `PgDn` to browse up to five machines per page without moving the selected task. On shorter screens, fewer machines fit.
@@ -173,7 +171,7 @@ You can use **This PC** and **Remote** from any directory, even without a Taskfi
 | `g` / `G` | Jump to the top / clear log search and resume following live output. |
 | `a` / `Ctrl+]` | Attach to a live terminal / detach without stopping it. |
 | `d` | Review and confirm stopping the current project in All or Project. |
-| `c` | Clear the selected task’s finished history from its card or logs. |
+| `c` | Clear the selected local task’s finished history from its card or logs. |
 | `C` | Confirm clearing the current project’s finished history in All or Project. |
 | `?` | Show keyboard shortcuts from cards or logs. Scroll with ↑/↓ and close with `Esc` or `?`. |
 | `r` / `q` | Refresh / quit the dashboard without stopping tasks. |
@@ -208,7 +206,7 @@ Clearing **one task** removes its finished results and terminal logs immediately
 
 To **stop all local HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
 
-For scripts, explicitly pass `-y` or `--yes` to approve the action. If confirmation is needed and input or output is redirected, or input ends before an answer, HCR exits with an error instead of assuming consent. `TASK_ASSUME_YES` applies to Task prompts, not HCR confirmations. Dashboard confirmations are independent.
+For **local** cleanup and shutdown in scripts, explicitly pass `-y` or `--yes` to approve the action. If confirmation is needed and input or output is redirected, or input ends before an answer, HCR exits with an error instead of assuming consent. `TASK_ASSUME_YES` applies to Task prompts, not HCR confirmations. Dashboard confirmations are independent.
 
 ```sh
 hcr clean-history -y           # Clear this project's finished history
@@ -255,15 +253,15 @@ hcr kill-all                       # Preview and confirm across HCR projects
 
 Use `hcr --help` for the overview and `hcr COMMAND --help` for command-specific flags. Options can go before or after their command, for example `hcr --on mini doctor` and `hcr doctor --on mini`. `-f` means **follow** for `logs` and **force** for Task. `--list` shows Taskfile definitions; `ls` shows active runs.
 
-`kill` stops one task, `down` stops the current local project, and `kill-all` previews runs across all local projects. `kill`, `restart` and `down` act immediately. `kill-all` asks for confirmation if there is work to stop or cleanup was requested.
+`kill` stops one task. `down` stops the selected project. `kill-all` previews runs across all projects on the target machine and asks for confirmation if there is work to stop or cleanup was requested. See [remote shutdown and cleanup](#stop-tasks-and-clear-history-remotely) for the required flags.
 
 `kill-all`, `clean-history --all` and `ls` reject `-d`/`--dir`. To target one project, use `hcr down -d DIR` or `hcr clean-history -d DIR`. For `kill`, `attach` and `logs`, `-d` selects where to look up task names; it does not restrict terminal addresses.
 
 Run `hcr --watch build` in the foreground to rebuild on file changes. Detached runs, dashboard actions and remote runs ignore Task’s `--watch` flag and `watch: true` setting and run once. HCR displays a notice on stderr or in the dashboard footer. Commands that implement their own watching, such as `npm run dev`, still work in managed tasks.
 
-Use `--status` without `--detach` so the exit code reflects the freshness check. Use `hcr down` or `hcr -d DIR down` for local project shutdown.
+Use `hcr --status build` to check freshness. HCR rejects `--status` with `--detach`.
 
-HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
+HCR reads `.taskrc.yml` and `TASK_*` settings. Run `hcr run --help` to see the Task flags available in your build. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
 
 Listing, summaries, completion and dry runs don’t need Core. These inspections skip shell expressions and remote downloads, so `hcr --list --json` omits status checks. Use `hcr --init` to create a Taskfile.
 
