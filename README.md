@@ -6,7 +6,7 @@
 
 Run and manage development tasks across repositories, directories, and Git worktrees. Close your terminal, switch projects, or start a new session — your tasks keep running and remain accessible from anywhere.
 
-[HCR v0.1.0](https://github.com/rhemvi/hcr/releases/tag/v0.1.0) is the first official release. Commands may change before v1.0. For the latest development changes, try a [nightly build](https://github.com/rhemvi/hcr/releases/tag/nightly).
+HCR is under development. Commands may change before v1. For the latest development changes, try a [nightly build](https://github.com/rhemvi/hcr/releases/tag/nightly).
 
 ![HCR dashboard showing local storefront and payments tasks alongside analytics services on the remote machine mini, with mini/t2 selected](.github/dashboard.png)
 
