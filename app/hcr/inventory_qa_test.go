@@ -24,7 +24,7 @@ func TestQAInventory(t *testing.T) {
 `)
 	read := func() listing {
 		t.Helper()
-		out := q.cli(t, local, "-d", local.Root(), "ls", "--json")
+		out := q.cli(t, local, "ls", "--json")
 		var result listing
 		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Tasks == nil || result.Machines == nil {
 			t.Fatalf("invalid JSON listing: %q, %v", out, err)

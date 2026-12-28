@@ -48,7 +48,7 @@ Run `hcr` in an interactive terminal. If the server is stopped, HCR offers to st
 
 On Linux and macOS, HCR uses `curl` to download the [official installer](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/distribution/install.sh), verifies its SHA-256 checksum, and runs it for version 0.1.23 with `~/.local/bin` as the install directory. Add that directory to your `PATH` to use `hc` directly.
 
-HCR reuses a listening Core server without prompting. With redirected input or stderr, HCR skips both prompts. For CI, [install Core manually](https://github.com/herdrdev/herdr-core#install) and run `hc server start` before managed commands. Foreground tasks and Taskfile inspection work without Core.
+HCR reuses a listening Core server without prompting. `-y` or `--yes` can start an already installed Core, but **never authorizes installation**. With redirected input or stderr, HCR skips interactive setup. For CI, [install Core manually](https://github.com/herdrdev/herdr-core#install) and run `hc server start` before managed commands. Foreground tasks and Taskfile inspection work without Core.
 
 Only run Taskfiles you trust. Access to Core’s socket allows commands to run as the Core account.
 
@@ -184,11 +184,20 @@ hcr clean-history                   # The current project
 hcr clean-history --all             # All local HCR projects in this Core session
 ```
 
-The CLI commands above and the dashboard’s single-task `c` shortcut remove finished results and terminal logs **without confirmation**. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
+Clearing **one task** removes its finished results and terminal logs immediately, just like the dashboard’s `c` shortcut. Clearing a project or all local projects asks for confirmation. Cleared tasks return to **Not started**. Running tasks and ongoing orchestrations keep their history. Clearing one task leaves other tasks from the same run intact.
 
 `C` targets the project where you opened the dashboard, even if another local project’s card is selected. `clean-history` never stops a process. Cleanup leaves Task’s `.task` fingerprint cache intact, so a task may still be up to date the next time it runs.
 
 To **stop all local HCR runs and clear their history**, use `hcr kill-all --clean`. One confirmation covers both actions across all projects, including previously finished runs. If nothing is running, you can still confirm cleanup. Plain `hcr kill-all` keeps history.
+
+For scripts, explicitly pass `-y` or `--yes` to approve the action. If confirmation is needed and input or output is redirected, or input ends before an answer, HCR exits with an error instead of assuming consent. `TASK_ASSUME_YES` applies to Task prompts, not HCR confirmations. Dashboard confirmations are independent.
+
+```sh
+hcr clean-history -y           # Clear this project's finished history
+hcr clean-history --all -y     # Clear finished history in all local projects
+hcr kill-all -y                # Stop all local runs, keeping history
+hcr kill-all --clean -y        # Stop all local runs and clear history
+```
 
 ## Inspect tasks from the shell
 
@@ -201,7 +210,7 @@ hcr doctor
 hcr doctor --on mini
 ```
 
-`ls` shows active tasks only. Text output warns on stderr when a machine is unavailable or its results are incomplete. JSON has `tasks` and `machines` arrays. A task includes `machine` (empty for local), `project`, `task`, `terminal`, `state` and, when available, `created_ms`. Check each machine's `state` and `partial` before assuming that no tasks are running.
+`ls` shows active tasks across all projects, not just the current directory. Text output warns on stderr when a machine is unavailable or its results are incomplete. JSON has `tasks` and `machines` arrays. A task includes `machine` (empty for local), `project`, `task`, `terminal`, `state` and, when available, `created_ms`. Check each machine's `state` and `partial` before assuming that no tasks are running.
 
 `logs` prints retained output across commands without attaching. Use a task name in the current project, `-d DIR` for another local project, or a terminal address. `--tail N` limits the initial output across commands; `--tail 0 -f` follows new output only. `Ctrl+C` ends following without stopping the task.
 
@@ -224,7 +233,13 @@ hcr -d ~/projects/api down         # Cancel pending work and stop this project
 hcr kill-all                       # Preview and confirm across HCR projects
 ```
 
-Use `hcr run down` to invoke a Taskfile task named `down` rather than the HCR command. `hcr up` is an ordinary task invocation. See `hcr --help` for all flags.
+`hcr build` is shorthand for `hcr run build`. Use `run` when a task shares a name with an HCR command: `hcr run down --dry` previews the Taskfile task, while `hcr --dry down` is rejected. `hcr up` is an ordinary task invocation.
+
+Use `hcr --help` for the overview and `hcr COMMAND --help` for command-specific flags. Options can go before or after their command, for example `hcr --on mini doctor` and `hcr doctor --on mini`. `-f` means **follow** for `logs` and **force** for Task. `--list` shows Taskfile definitions; `ls` shows active runs.
+
+`kill` stops one task, `down` stops the current local project, and `kill-all` previews runs across all local projects. `kill`, `restart` and `down` act immediately. `kill-all` asks for confirmation if there is work to stop or cleanup was requested.
+
+`kill-all`, `clean-history --all` and `ls` reject `-d`/`--dir`. To target one project, use `hcr down -d DIR` or `hcr clean-history -d DIR`. For `kill`, `attach` and `logs`, `-d` selects where to look up task names; it does not restrict terminal addresses.
 
 HCR supports Task’s CLI flags, `.taskrc.yml` and `TASK_*` settings. See the [official Task documentation](https://taskfile.dev/docs/guide) for variables, includes, dependencies, `dir`, `env`, `sources` and `generates`.
 

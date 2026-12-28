@@ -89,6 +89,22 @@ func TestOfferStartInstalledCore(t *testing.T) {
 	}
 }
 
+func TestYesOnlyStartsInstalledCore(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	socket := filepath.Join(home, "missing.sock")
+	if err := os.WriteFile(filepath.Join(home, "hc"), []byte("#!/bin/sh\necho \"$@\" > \"$HOME/calls\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureCore(t.Context(), socket, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := os.ReadFile(filepath.Join(home, "calls")); err != nil || string(calls) != "server start\n" {
+		t.Fatalf("calls=%q err=%v", calls, err)
+	}
+}
+
 func TestRejectUnverifiedInstaller(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -108,7 +124,7 @@ func TestCoreListening(t *testing.T) {
 	}
 	defer listener.Close()
 	t.Setenv("PATH", t.TempDir())
-	if err := ensureCore(t.Context(), socket); err != nil {
+	if err := ensureCore(t.Context(), socket, false); err != nil {
 		t.Fatal(err)
 	}
 }

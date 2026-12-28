@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -26,12 +24,13 @@ const (
 )
 
 type coreSetup struct {
-	question string
-	help     string
-	run      func() error
+	question  string
+	help      string
+	run       func() error
+	installed bool
 }
 
-func ensureCore(ctx context.Context, socket string) error {
+func ensureCore(ctx context.Context, socket string, yes bool) error {
 	dialer := net.Dialer{Timeout: time.Second}
 	conn, err := dialer.DialContext(ctx, "unix", socket)
 	if err == nil {
@@ -46,6 +45,9 @@ func ensureCore(ctx context.Context, socket string) error {
 		return err
 	}
 	setup := planCore(ctx, filepath.Join(home, ".local", "bin"))
+	if yes && setup.installed {
+		return setup.run()
+	}
 	return setup.prompt(ctx, os.Stdin, os.Stderr)
 }
 
@@ -53,9 +55,10 @@ func planCore(ctx context.Context, bin string) coreSetup {
 	for _, name := range []string{"herdr-core", "hc", filepath.Join(bin, "herdr-core"), filepath.Join(bin, "hc")} {
 		if path, err := exec.LookPath(name); err == nil {
 			return coreSetup{
-				question: fmt.Sprintf("Herdr Core is stopped. Start it with %q server start?", path),
-				help:     fmt.Sprintf("Herdr Core is stopped. Run %q server start", path),
-				run:      func() error { return startCore(ctx, path) },
+				question:  fmt.Sprintf("Herdr Core is stopped. Start it with %q server start?", path),
+				help:      fmt.Sprintf("Herdr Core is stopped. Run %q server start", path),
+				run:       func() error { return startCore(ctx, path) },
+				installed: true,
 			}
 		}
 	}
@@ -74,22 +77,12 @@ func (setup coreSetup) prompt(ctx context.Context, in, out *os.File) error {
 }
 
 func (setup coreSetup) offer(ctx context.Context, in io.Reader, out io.Writer) error {
-	fmt.Fprint(out, setup.question, " [y/N] ")
-	answer := make(chan string, 1)
-	go func() {
-		line, err := bufio.NewReader(in).ReadString('\n')
-		if err != nil {
-			line = ""
-		}
-		answer <- strings.ToLower(strings.TrimSpace(line))
-	}()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case reply := <-answer:
-		if reply != "y" && reply != "yes" {
-			return errors.New(setup.help)
-		}
+	ok, err := askYes(ctx, in, out, setup.question)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if !ok {
+		return errors.New(setup.help)
 	}
 	if err := setup.run(); err != nil {
 		return fmt.Errorf("failed to set up Herdr Core: %w\n%s", err, setup.help)

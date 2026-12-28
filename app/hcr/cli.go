@@ -25,38 +25,6 @@ var (
 	date    string
 )
 
-const usage = `Usage: hcr [flags] [task ...] [VAR=value ...] [-- args ...]
-
-  hcr                     Open the dashboard in any directory
-  hcr TASK                Run in this terminal without Herdr Core
-  hcr TASK --detach       Submit to Herdr Core, including readiness checks
-  hcr run TASK            Run a task named like an HCR command
-  hcr ls [--json]         Show active tasks and machine availability
-  hcr logs TASK|ADDRESS [--tail N] [-f]
-                          Print retained output or follow a run
-  hcr doctor [--on HOST]  Check the Taskfile, Core and remote HCR
-  hcr project add --on HOST [DIR]
-                          Register a project from a remote machine
-  hcr project ls [--on HOST]
-                          List registered remote projects
-  hcr project remove --on HOST [DIR]
-                          Forget a remote project without stopping its tasks
-  hcr attach TASK|ADDRESS Attach interactively; Ctrl+] detaches
-  hcr kill TASK|ADDRESS   Stop an owned task
-  hcr restart TASK|ADDRESS
-                          Restart a local task or a selected remote task
-  hcr down                Stop this project, including pending startup
-  hcr kill-all [--clean]  Confirm shutdown across local HCR projects, optionally clear history
-  hcr clean-history [TASK | --all]
-                          Remove finished history for a task, this project or all local projects
-
-Remote tasks:
-  hcr --on HOST [-d DIR] TASK --detach   Submit on a connected machine
-  hcr restart --on HOST [-d DIR] TASK    Restart on that machine
-
-Flags:
-`
-
 type options struct {
 	on      string
 	forward []string
@@ -75,13 +43,7 @@ func parse(argv []string, out io.Writer) (options, error) {
 		ProgramName: "hcr", Stdout: out,
 		AddFlags: func(fs *pflag.FlagSet) {
 			flags = fs
-			fs.Func("on", "Run a managed task or restart on a connected Core `machine`", func(name string) error {
-				if o.on != "" || strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
-					return errors.New("specify one machine name")
-				}
-				o.on = name
-				return nil
-			})
+			machineFlag(fs, &o.on)
 			fs.BoolVar(&o.detach, "detach", false, "Return after submitting the orchestration to Core")
 			fs.BoolVar(&o.all, "all", false, "Clean finished history across all projects (clean-history only)")
 			fs.BoolVar(&o.clean, "clean", false, "Clear finished history after shutdown (kill-all only)")
@@ -97,6 +59,57 @@ func parse(argv []string, out io.Writer) (options, error) {
 	return o, err
 }
 
+func machineFlag(flags *pflag.FlagSet, on *string) {
+	flags.Func("on", "Select Core machine `HOST` by name.", func(name string) error {
+		if *on != "" || strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") {
+			return errors.New("specify one machine name")
+		}
+		*on = name
+		return nil
+	})
+}
+
+// Task configuration must not authorize HCR actions.
+func (o options) yes() bool {
+	return o.flags.Changed("yes") && o.inv.AssumeYes
+}
+
+func scopedName(name string) bool {
+	switch name {
+	case "logs", "ls", "doctor", "project":
+		return true
+	}
+	return false
+}
+
+// Find the first positional argument without interpreting flags after the command.
+func scopedCommand(argv []string) (string, []string) {
+	i := 0
+	if strings.HasPrefix(argv[0], "-") {
+		prefix := pflag.NewFlagSet("hcr", pflag.ContinueOnError)
+		prefix.SetOutput(io.Discard)
+		prefix.SetInterspersed(false)
+		prefix.BoolP("help", "h", false, "")
+		prefix.BoolP("yes", "y", false, "")
+		prefix.StringP("dir", "d", "", "")
+		prefix.String("on", "", "")
+		prefix.BoolP("json", "j", false, "")
+		prefix.BoolP("follow", "f", false, "")
+		prefix.Int("tail", 0, "")
+		if err := prefix.Parse(argv); err != nil || prefix.ArgsLenAtDash() >= 0 || prefix.NArg() == 0 {
+			return "", nil
+		}
+		i = len(argv) - prefix.NArg()
+	}
+	if !scopedName(argv[i]) {
+		return "", nil
+	}
+	if i == 0 {
+		return argv[i], argv[1:]
+	}
+	return argv[i], append(argv[:i:i], argv[i+1:]...)
+}
+
 func runCLI(ctx context.Context, argv []string, connect func() (core.Client, error), binary string) error {
 	if len(argv) > 0 {
 		switch argv[0] {
@@ -106,13 +119,13 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 			return receiveDiscovery(ctx, argv[1:], os.Stdout)
 		case doctorProtocol:
 			return receiveDoctor(ctx, argv[1:], os.Stdout)
-		case "doctor":
-			return doctorCLI(ctx, argv[1:], connect, os.Stdout)
-		case "project":
-			return projectCLI(ctx, argv[1:], connect, os.Stdout)
 		}
 		command, args := scopedCommand(argv)
 		switch command {
+		case "doctor":
+			return doctorCLI(ctx, args, connect, os.Stdout)
+		case "project":
+			return projectCLI(ctx, args, connect, os.Stdout)
 		case "logs":
 			return logsCLI(ctx, args, connect, os.Stdout)
 		case "ls":
@@ -123,8 +136,12 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 	if err != nil {
 		return err
 	}
-	if o.on != "" {
-		return o.submitRemote(ctx, connect, os.Stdout)
+	if len(argv) > 0 && argv[0] == "__complete" {
+		p, err := project.Current(o.inv)
+		if err != nil {
+			return err
+		}
+		return runLocal(ctx, &p.Invocation, false)
 	}
 	if o.inv.Version {
 		fmt.Println("hcr", version)
@@ -134,12 +151,35 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		}
 		return nil
 	}
+	args := o.inv.Args
+	explicit := len(args) > 0 && args[0] == "run"
+	action := actionName(args)
+	if o.inv.Help {
+		return o.printUsage(os.Stdout, action, explicit)
+	}
+	if scopedName(action) {
+		return fmt.Errorf("unsupported flags for hcr %s; see hcr %s --help or use hcr run %s for a Taskfile task", action, action, action)
+	}
+	if o.flags.Changed("all") && action != "clean-history" {
+		return errors.New("--all is only valid with clean-history")
+	}
+	if o.flags.Changed("clean") && action != "kill-all" {
+		return errors.New("--clean is only valid with kill-all")
+	}
+	if o.on != "" {
+		return o.submitRemote(ctx, connect, os.Stdout)
+	}
+	if action != "" {
+		if err := o.validateLifecycle(action); err != nil {
+			return err
+		}
+	}
 	p, err := project.Current(o.inv)
 	if err != nil {
 		return err
 	}
+	p.AssumeYesSet = o.flags.Changed("yes")
 	in := &p.Invocation
-	explicit := len(in.Args) > 0 && in.Args[0] == "run" && (!in.IsInspection() || in.Summary || in.Dry)
 	if explicit {
 		in.Args = in.Args[1:]
 		if len(in.Args) == 0 {
@@ -147,31 +187,19 @@ func runCLI(ctx context.Context, argv []string, connect func() (core.Client, err
 		}
 	}
 	if in.IsInspection() {
+		if o.detach {
+			return errors.New("--detach requires a task run, not Taskfile inspection or setup")
+		}
 		return runLocal(ctx, in, explicit)
 	}
 	if len(in.Args) == 0 && o.detach {
 		return errors.New("usage: hcr TASK --detach")
 	}
-	action := ""
-	if !explicit && !in.Status {
-		action = actionName(in.Args)
-	}
-	if o.all && action != "clean-history" {
-		return errors.New("--all is only valid with clean-history")
-	}
-	if o.clean && action != "kill-all" {
-		return errors.New("--clean is only valid with kill-all")
-	}
-	if action != "" {
-		if err := o.validateLifecycle(action); err != nil {
-			return err
-		}
-	}
 	openDashboard := len(in.Args) == 0 && !in.Status && !in.Watch
 	if !o.detach && !openDashboard && action == "" {
 		return runLocal(ctx, in, explicit)
 	}
-	client, err := connect()
+	client, err := connectCore(ctx, connect, o.yes())
 	if err != nil {
 		return err
 	}

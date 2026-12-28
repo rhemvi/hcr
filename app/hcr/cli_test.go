@@ -29,6 +29,9 @@ tasks:
     status: ['test -s result']
     cmds: ['exit 1']
   failure: {cmd: 'exit 7'}
+  guarded:
+    prompt: 'Proceed?'
+    cmd: 'touch approved'
   database:
     aliases: [db]
     ready: {started: true}
@@ -58,6 +61,18 @@ tasks:
 	}
 	if text, err := os.ReadFile(filepath.Join(dir, "result")); err != nil || string(text) != "from caller\ntwo words\n" {
 		t.Fatalf("local dependency and arguments: %q, %v", text, err)
+	}
+	if err := run("--dry", "run", "down", "--", "unexpected"); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := os.ReadFile(filepath.Join(dir, "result")); err != nil || string(text) != "from caller\ntwo words\n" {
+		t.Fatalf("explicit dry run executed down: %q, %v", text, err)
+	}
+	if err := run("guarded", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "approved")); err != nil {
+		t.Fatal(err)
 	}
 	if err := run("--status", "status"); err != nil {
 		t.Fatal(err)
@@ -94,6 +109,26 @@ func TestInvalidHistoryScopeDoesNotReachCore(t *testing.T) {
 		}, "")
 		if err == nil || !strings.Contains(err.Error(), "clean-history") {
 			t.Fatalf("%q: %v", args, err)
+		}
+	}
+}
+
+func TestGlobalCommandsRejectProjectScope(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		hint    string
+	}{
+		{"kill-all --dir=. --yes", "hcr down -d DIR"},
+		{"-d . kill-all --clean -y", "hcr down -d DIR"},
+		{"clean-history --all -d . -y", "hcr clean-history -d DIR"},
+		{"--dir=. clean-history --all", "hcr clean-history -d DIR"},
+	} {
+		err := runCLI(t.Context(), strings.Fields(tc.command), func() (core.Client, error) {
+			t.Fatalf("%s reached Core", tc.command)
+			return core.Client{}, nil
+		}, "")
+		if err == nil || !strings.Contains(err.Error(), tc.hint) {
+			t.Errorf("%s: expected guidance %q, got %v", tc.command, tc.hint, err)
 		}
 	}
 }

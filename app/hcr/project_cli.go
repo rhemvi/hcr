@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/rhemvi/hcr/business/project"
@@ -30,23 +29,25 @@ remove a registration after its machine has been forgotten.`
 func projectCLI(ctx context.Context, argv []string, connect func() (core.Client, error), out io.Writer) error {
 	flags := pflag.NewFlagSet("project", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	help := flags.BoolP("help", "h", false, "Show usage")
+	help, yes := commonFlags(flags)
 	var name string
-	flags.Func("on", "Core machine", func(value string) error {
-		if name != "" || strings.TrimSpace(value) == "" || strings.HasPrefix(value, "-") {
-			return errors.New("specify one machine name")
-		}
-		name = value
-		return nil
-	})
+	machineFlag(flags, &name)
 	if err := flags.Parse(argv); err != nil {
 		return err
 	}
-	if *help {
-		_, err := fmt.Fprintln(out, projectHelp)
-		return err
-	}
 	action, path := flags.Arg(0), flags.Arg(1)
+	if *help {
+		text := projectHelp
+		switch action {
+		case "add":
+			text = "usage: hcr project add --on HOST [DIR]\n\nRegister a remote project. DIR defaults to the remote home directory."
+		case "ls", "list":
+			text = "usage: hcr project ls [--on HOST]\n\nList registered remote project paths and machine IDs."
+		case "remove":
+			text = "usage: hcr project remove --on HOST [DIR]\n\nUnregister without stopping tasks. For multiple projects, use the absolute path from hcr project ls."
+		}
+		return printHelp(out, text, flags)
+	}
 	if pos := flags.ArgsLenAtDash(); pos >= 0 && (pos != 1 || flags.NArg() != 2) {
 		return errors.New(projectUsage)
 	}
@@ -62,7 +63,7 @@ func projectCLI(ctx context.Context, argv []string, connect func() (core.Client,
 	default:
 		return errors.New(projectUsage)
 	}
-	client, err := connect()
+	client, err := connectCore(ctx, connect, *yes)
 	if err != nil {
 		return err
 	}
